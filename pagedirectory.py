@@ -4,24 +4,13 @@ import sys
 import os
 import getopt
 
+import macresources
+import struct
 
 class PageDirectory:
 
-    def read(self, filename):
-        filelength = os.stat(filename).st_size
-
-        with open(filename, "rb") as f:
-            tokens = []
-            offset = 2
-            while (offset < filelength):
-                pageOffset = int.from_bytes(f.read(4), 'big')
-                tokens.append(pageOffset)
-                offset += 4
-
-        return tokens
-
-    def get(self, fileName):
-        rez.dumpResource(fileName, 'PgDr')
-        pageDirectory = self.read(os.path.join('PgDr', 'PgDr.128'))
-        rez.clearResource('PgDr')
-        return pageDirectory
+    def get(self, fileName):        
+        pageDirectoryResources = rez.get(fileName, 'PgDr')
+        for res in pageDirectoryResources:
+            pageDirectory = struct.unpack('>' + 'I'*(len(res.data) >> 2), res.data)   
+            return pageDirectory

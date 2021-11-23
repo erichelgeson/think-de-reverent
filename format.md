@@ -1,0 +1,80 @@
+## THINK Reference
+
+_Best guess at the format_
+
+## Glossary
+
+Where possible original terminology has been used to keep consistent.
+
+- Volume
+- Issue
+- Page - An article which a hyperlink can lead to (PgDr/PageDirectory Resource Type)
+
+## WIP Notes
+
+PgDr page offsets get us to the start of pages, which are marked with `0x4452000000` followed by a string.
+
+Its been suggested that the strings are probably using style runs, but they don't immediately appear to match those structs.
+
+## Resource Fork
+
+### BInf : Button Information
+
+The viewer has four buttons on the left-hand side which change based on the database file being used. This contains the text for them.
+
+### FInf
+
+Numbers are too low to be offsets or size of articles, however the size of this resource indicates it may be a U16 for each article
+
+### Prfs/132 : db Version - 0x07F9
+
+### GInf : Guide Info
+
+`00` <- SAME
+`7B 00 00 CA 06 00 16` <- Diff
+`00 00 00 04` <- same
+
+### CpTk : Cmprs Tokens
+
+Compression Tokens are text strings which appear often enough to be stored in this resource and referenced. Strings in the data fork are in MacRoman encoding, they have a 2 byte length followed by the string which can contain zero bytes followed by the index into CpTk to reference the token to be inserted as part of the string. There are also some special codes which modify the token as it is inserted, e.g. 0xFC = Capitalise token 0xFB = Capitalise token and add a space
+
+### lmXr : Empty
+
+### PgDr : Page Directory
+
+List<U32> - Byte Offsets of Pages in the Data Fork
+Appears to match file offsets for the article starting markers
+
+### xdef
+
+A common type, based on WDEF
+
+An alphabetically sorted (possibly coincidentally) list of article link names (the names of the hyperlinks rather than the test preceding them)
+
+Possible an index?
+
+### WTxt
+
+**Not Sure what this is for**
+
+Each resource ID appears to be a list of words starting with a certain letter, e.g. 139 = a, 140 = c, etc 164 = z
+but missing that letter.
+
+Presumably the resource IDs starting at 128 begin with a numerical digit.
+
+When indexing into this, the first byte is the length of the string (string misses off the first character)
+
+### WDat
+
+Pairs of 32bit Uints. The first in the pair is the byte offset in WTxt of a string. The second in the pair is a sorted number which appears to increase to around the size of the data fork, indicating it is the location to insert the string.
+
+Resource IDs and rough sizes match the WTxT
+Corresponding byte offsets for the WTxt entries?
+
+## Data Fork
+
+Articles appear in order however it is not yet known how to index into them (possibly in the resource fork)
+
+### File Marker
+
+`0x474e434d` (NGMC)

@@ -7,7 +7,7 @@ import pagedirectory
 
 
 def extractPage(inputFile, pageOffset):
-
+    print('Page Offset {:02X}'.format(pageOffset))
 
 def extractFile(inputFile):
     pageDir = pagedirectory.PageDirectory()
@@ -29,7 +29,7 @@ def main(argv):
     except getopt.GetoptError:
         usage()
         sys.exit(2)
-
+    
     inputfile = None
 
     for opt, arg in opts:
