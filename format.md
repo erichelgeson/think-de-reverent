@@ -12,6 +12,14 @@ Where possible original terminology has been used to keep consistent.
 
 ## WIP Notes
 
+Packbits compression (an apple run-length encoding) could be used. The hex 80 (128) always appears to be followed by 00 or 01 which would indicate runlength encodings of 1 or 2. After trying packbits at various offsets into the page it appears to not be the compression used. Many cases of string which appear complete being correupted by the 'decoding'.
+
+80 - No operation, treat next byte as header byte
+0 - 7F - 1 + n literal bytes of data
+FF to 81 - one byte of data repeated 1 - N times
+
+
+
 PgDr page offsets get us to the start of pages, which are marked with `0x4452000000` followed by a string.
 
 Its been suggested that the strings are probably using style runs, but they don't immediately appear to match those structs.

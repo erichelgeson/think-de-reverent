@@ -4,16 +4,26 @@ import os
 import getopt
 
 import pagedirectory
+import packbits
 
 
-def extractPage(inputFile, pageOffset):
+def extractPage(inputFile, pageOffset, pageEnd):
     print('Page Offset {:02X}'.format(pageOffset))
+    file = open(inputFile, 'rb')
+    file.seek(pageOffset)
+    data = file.read(pageEnd - pageOffset)
+    # print(packbits.decode(data))
+    print(data)
+    file.close()
+    sys.exit(0)
+
 
 def extractFile(inputFile):
     pageDir = pagedirectory.PageDirectory()
     pages = pageDir.get(inputFile)
-    for pageOffset in pages:
-        extractPage(inputFile, pageOffset)
+    for i in range(0, len(pages)):
+        if i < len(pages) - 1:
+            extractPage(inputFile, pages[i], pages[i+1])
 
 
 def usage():
@@ -29,7 +39,7 @@ def main(argv):
     except getopt.GetoptError:
         usage()
         sys.exit(2)
-    
+
     inputfile = None
 
     for opt, arg in opts:
