@@ -81,8 +81,36 @@ Corresponding byte offsets for the WTxt entries?
 
 ## Data Fork
 
-Articles appear in order however it is not yet known how to index into them (possibly in the resource fork)
+Articles appear in order, offsets are indexed using PgDr (Page Directory) in the resource fork.
 
 ### File Marker
 
-`0x474e434d` (NGMC)
+`0x4E474D43` (NGMC)
+
+### File Sub Marker
+
+`0x005D`
+
+### Page Marker
+
+`0x445200000000`
+
+### Page Title
+
+- UInt16 - String Length
+- MacRoman String
+
+
+### String
+
+- UInt16 - Byte Length
+- MacRoman Characters
+
+Mode Switches (within string)
+- C1 - Bold
+- C2 - Italic
+- C3 - Bold + Italic
+- FC - CpTk - insert token and capitalise
+- FB - CpTk - insert token, capitalise and insert space
+
+I believe that is the byte length is odd then you should read one additional padding zero byte at the end
