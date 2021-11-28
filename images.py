@@ -1,6 +1,7 @@
 import rez
 import os
 import shutil
+from PIL import Image
 
 
 class ImageProvider:
@@ -11,7 +12,7 @@ class ImageProvider:
     def generateAndReturnPath(self, destinationFolder, index):
         pictResource = rez.getIndividual(self.fileName, 'PICT', index)
         if pictResource is None:
-            return 'missing-resource.png'
+            return None
 
         shutil.rmtree('tmp', ignore_errors=True)
         os.makedirs('tmp', exist_ok=True)
@@ -23,16 +24,25 @@ class ImageProvider:
             'deark {} -od {}'.format(os.path.join('tmp', 'temp_pict.PICT'), 'tmp'))
         print(os.listdir(os.path.join('.', 'tmp')))
 
-        numberOfStrips = len([name for name in os.listdir(os.path.join('.', 'tmp')) if os.path.isfile(os.path.join('.', 'tmp',
-                                                                                                                   name)) and name.startswith('output.')])
-        print('number of strips {}'.format(numberOfStrips))
-        if numberOfStrips > 1:
-            os.system('convert -append tmp/*.png tmp/{}.png'.format(index))
-        else:
-            os.system('mv tmp/output.000.png tmp/{}.png'.format(index))
+        try:
+            numberOfStrips = len([name for name in os.listdir(os.path.join('.', 'tmp')) if os.path.isfile(os.path.join('.', 'tmp',
+                                                                                                                       name)) and name.startswith('output.')])
+            print('number of strips {}'.format(numberOfStrips))
+            if numberOfStrips > 1:
+                os.system('convert -append tmp/*.png tmp/{}.png'.format(index))
+            else:
+                os.system('mv tmp/output.000.png tmp/{}.png'.format(index))
 
-        os.system('mv tmp/{}.png "{}"'.format(index,
-                  os.path.join(destinationFolder, '{}.png'.format(index))))
+            im = Image.open("tmp/{}.png".format(index))
+            width = im.size[0]
+            height = im.size[1]
+            im.close()
+
+            os.system('mv tmp/{}.png "{}"'.format(index,
+                                                  os.path.join(destinationFolder, '{}.png'.format(index))))
+        except:
+            return None
+
         shutil.rmtree('tmp', ignore_errors=True)
 
-        return '{}.png'.format(index)
+        return {'path': '{}.png'.format(index), 'width': width, 'height': height}

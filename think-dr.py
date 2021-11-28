@@ -28,7 +28,14 @@ styleMap = {
     5: [],
     6: ['italic'],
     7: ['monospace'],
-    8: []
+    8: [],
+    9: [],
+    10: [],
+    11: [],
+    12: [],
+    13: [],
+    14: [],
+    15: []
 }
 
 
@@ -56,51 +63,71 @@ def getTextElementFromAsset(asset):
     global site
     text = site.createTextNode(asset['TEXT'])
     style = asset['STYLE']
-    element = text
+
+    if isHeading1(style):
+        div = site.createElement('div')
+        div.append(text)
+        div.style.fontSize = '16px'
+        return div
 
     if isBold(style):
         b = site.createElement('b')
-        b.append(element)
-        element = b
+        b.append(text)
+        return b
 
     if isItalic(style):
         i = site.createElement('i')
-        i.append(element)
-        element = i
-
-    if isHeading1(style):
-        i = site.createElement('h1')
-        i.append(element)
-        element = i
+        i.append(text)
+        return i
 
     if isMonospace(style):
         span = site.createElement('span')
-        span.append(element)
-        element = span
-        element.style.fontFamily = 'courier'
+        span.append(text)
+        span.style.fontFamily = 'courier'
+        return span
 
-    return element
+    return text
 
 
-def getImageElementFromAsset(asset):
+def getImageElementFromAsset(lastYCoord, xcoord, ycoord, asset):
     imageIndex = asset['IMAGE']
 
     global site
     global imageProvider
     global currentDestinationFolder
 
-    imagePath = imageProvider.generateAndReturnPath(
+    im = imageProvider.generateAndReturnPath(
         currentDestinationFolder, imageIndex)
 
-    imageNode = domonic.img(_src=imagePath)
+    if im is None:
+        div = site.createElement('div')
+        div.append(site.createTextNode('Missing image Resource!'))
+        return div
 
-    return imageNode
+    imageNode = domonic.img(_src=im['path'])
+
+    y = ycoord - im['height']
+
+    # Nasty Hacks
+    if y < 0:
+        y = 0
+    if y < lastYCoord + 11:
+        y = lastYCoord + 11
+
+    div = site.createElement('div')
+    div.style.position = 'absolute'
+    div.style.left = '{}px'.format(xcoord)
+    div.style.top = '{}px'.format(y)
+    div.append(imageNode)
+
+    return div
 
 
 def readStruct(data):
     global site
     global currentDestinationFolder
     site = domonic.html()
+    lastYCoord = 0
 
     print('reading struct at offset {}'.format(data.tell()))
 
@@ -112,6 +139,15 @@ def readStruct(data):
     # else:
     #    unknown2 = int.from_bytes(data.read(2), 'big')
 
+    container = site.createElement('div')
+    container.style.backgroundColor = 'white'
+    container.style.width = '490px'
+    container.style.margin = 'auto'
+    container.style.position = 'relative'
+
+    site.append(container)
+    site.style.backgroundColor = '#777777'
+
     print('unknown {} count {}'.format(unknown, stringCount))
     for i in range(0, stringCount):
         print('reading string {}'.format(i))
@@ -120,18 +156,28 @@ def readStruct(data):
         xcoord = int.from_bytes(data.read(2), 'big')
         assets = readComplexString(data)
 
-        paragraph = site.createElement('p')
-        paragraph.style.paddingLeft = '{}px'.format(xcoord)
-
         for asset in assets:
             if 'TEXT' in asset:
+                paragraph = site.createElement('div')
+                #paragraph.style.paddingLeft = '{}px'.format(xcoord)
+                paragraph.style.fontFamily = 'Arial'
+                paragraph.style.fontSize = '9pt'
+                paragraph.style.position = 'absolute'
+                paragraph.style.padding = '0'
+                paragraph.style.margin = '0'
+                paragraph.style.left = '{}px'.format(xcoord)
+                paragraph.style.top = '{}px'.format(ycoord)
                 paragraph.append(getTextElementFromAsset(asset))
+                container.append(paragraph)
             if 'IMAGE' in asset:
-                paragraph.append(getImageElementFromAsset(asset))
-
-        site.append(paragraph)
+                container.append(getImageElementFromAsset(
+                    lastYCoord, xcoord, ycoord, asset))
 
         print('{} : {} : {}'.format(xcoord, ycoord, asset))
+
+        lastYCoord = ycoord
+
+    container.style.height = '{}px'.format(lastYCoord)
 
     with open(os.path.join(currentDestinationFolder, 'index.html'), 'w') as f2:
         f2.write(site.toString())
@@ -190,7 +236,7 @@ def readComplexString(f):
                 bytearr += token
             else:
                 print('Couldnt interpret string value {}'.format(tokenId))
-        elif b >= b'\xc1' and b <= b'\xc8':
+        elif b >= b'\xc1' and b <= b'\xcf':
             if len(bytearr) > 0:
                 output.append({'TEXT': bytearr.decode('mac_roman'),
                                'STYLE': currentStyle})
@@ -198,7 +244,7 @@ def readComplexString(f):
             currentStyle = int.from_bytes(b, 'big') - 193
         elif b == b'\xff':
             nextByteIsLiteral = True
-        elif b >= b'\x80' and b <= b'\xb0' and not nextByteIsLiteral:
+        elif b >= b'\x80' and b <= b'\xd8' and not nextByteIsLiteral:
             spaceOffsetPixels = int.from_bytes(b, 'big')
             spaces = int(spaceOffsetPixels / 10)
             for spaceIndex in range(spaces):
