@@ -6,6 +6,7 @@ import getopt
 import pagedirectory
 import compressiontokens
 import images
+import xdef
 
 import packbits
 
@@ -121,6 +122,31 @@ def getImageElementFromAsset(lastYCoord, xcoord, ycoord, asset):
     div.append(imageNode)
 
     return div
+
+
+def generateIndexFile(inputFile):
+    global pages
+    global site
+    pages = xdef.XDef().get(inputFile)
+
+    site = domonic.html()
+
+    ul = domonic.ul()
+
+    for pageIndex in range(0, len(pages)):
+        li = domonic.li()
+        path = '{}/index.html'.format(pageIndex)
+        title = pages[pageIndex]
+        container = domonic.a(_href=path)
+        text = site.createTextNode(title)
+        container.append(text)
+        li.append(container)
+        ul.append(li)
+
+    site.append(ul)
+
+    with open(os.path.join(os.path.basename(inputFile), 'index.html'), 'w') as f2:
+        f2.write(site.toString())
 
 
 def readStruct(data):
@@ -288,7 +314,7 @@ def readPage(articleNumber, inputFileName, data):
 
     zinename = os.path.basename(inputFileName)
     currentDestinationFolder = os.path.join(
-        zinename, '{}-{}'.format(articleNumber, pageTitle))
+        zinename, '{}'.format(articleNumber))
     #print('folder {}'.format(folder))
     os.makedirs(currentDestinationFolder, exist_ok=True)
 
@@ -313,6 +339,8 @@ def extractPage(index, inputFile, pageOffset, pageEnd):
 
 
 def extractFile(inputFile):
+    generateIndexFile(inputFile)
+
     pageDir = pagedirectory.PageDirectory()
     global compressionTokens
     compressionTokens = compressiontokens.CompressionTokens().get(inputFile)
