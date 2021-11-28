@@ -19,9 +19,9 @@ styleMap = {
     1: [],
     2: [],
     3: ['bold'],
-    4: ['bold'],
+    4: ['bold', 'h1'],
     5: [],
-    6: [],
+    6: ['italic'],
     7: ['monospace'],
     8: []
 }
@@ -40,6 +40,11 @@ def isItalic(styleIndex):
 def isMonospace(styleIndex):
     global styleMap
     return 'monospace' in styleMap[styleIndex]
+
+
+def isHeading1(styleIndex):
+    global styleMap
+    return 'h1' in styleMap[styleIndex]
 
 
 def readStruct(data):
@@ -77,7 +82,12 @@ def readStruct(data):
                 element = b
 
             if isItalic(style):
-                i = site.createElement('italic')
+                i = site.createElement('i')
+                i.append(element)
+                element = i
+
+            if isHeading1(style):
+                i = site.createElement('h1')
                 i.append(element)
                 element = i
 
@@ -112,11 +122,16 @@ def readComplexString(f):
     bytesRead = 0
     currentStyle = 0
 
+    nextByteIsLiteral = False
+    nextTokenModifier = None
+
     while (bytesRead < byteLen):
         b = f.read(1)
         bytesRead += 1
 
-        if b == b'\x00':
+        if b >= b'\xfb' and b <= b'\xfe':
+            nextTokenModifier = b
+        elif b == b'\x00':
             # If we land on a null don't assume there is more to read
             if bytesRead == byteLen:
                 break
@@ -128,14 +143,14 @@ def readComplexString(f):
 
             if tokenId < len(compressionTokens):
                 tokenString = compressionTokens[tokenId]
-                # FC precursor indicates to capitalise the token
-                if len(bytearr) > 0 and bytearr[-1:] == b'\xfc':
-                    tokenString = tokenString.capitalize()
-                    bytearr.pop()
-                # FB precusors indicates to capitalise and append a space to the token
-                elif len(bytearr) > 0 and bytearr[-1:] == b'\xfb':
+                if nextTokenModifier == b'\xfb':
                     tokenString = tokenString.capitalize() + ' '
-                    bytearr.pop()
+                elif nextTokenModifier == b'\xfc':
+                    tokenString = tokenString.capitalize()
+                elif nextTokenModifier == b'\xfd':
+                    tokenString = tokenString + ' '
+                elif nextTokenModifier == b'\xfe':
+                    tokenString = ' ' + tokenString
 
                 token = bytes(tokenString, 'mac_roman')
                 bytearr += token
@@ -147,8 +162,16 @@ def readComplexString(f):
                                'STYLE': currentStyle})
             bytearr = bytearray()
             currentStyle = int.from_bytes(b, 'big') - 193
+        elif b == b'\xff':
+            nextByteIsLiteral = True
+        elif b >= b'\x80' and b <= b'\xb0' and not nextByteIsLiteral:
+            spaceOffsetPixels = int.from_bytes(b, 'big')
+            spaces = int(spaceOffsetPixels / 10)
+            for spaceIndex in range(spaces):
+                bytearr += '&nbsp;'.encode('mac_roman')
         else:
             bytearr += b
+            nextByteIsLiteral = False
 
     # Strings are padded
     if byteLen % 2 is not 0:
