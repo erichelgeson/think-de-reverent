@@ -7,12 +7,43 @@ import pagedirectory
 import compressiontokens
 import packbits
 
+import domonic
+
 from io import BytesIO
 
-compressionTokens = bytearray()
+compressionTokens = []
+site = domonic.html()
+
+styleMap = {
+    0: ['bold'],
+    1: [],
+    2: [],
+    3: ['bold'],
+    4: ['bold'],
+    5: [],
+    6: [],
+    7: ['monospace'],
+    8: []
+}
+
+
+def isBold(styleIndex):
+    global styleMap
+    return 'bold' in styleMap[styleIndex]
+
+
+def isItalic(styleIndex):
+    global styleMap
+    return 'italic' in styleMap[styleIndex]
+
+
+def isMonospace(styleIndex):
+    global styleMap
+    return 'monospace' in styleMap[styleIndex]
 
 
 def readStruct(data):
+    global site
     print('reading struct at offset {}'.format(data.tell()))
 
     unknown = int.from_bytes(data.read(2), 'big')
@@ -29,8 +60,106 @@ def readStruct(data):
         unknown2 = int.from_bytes(data.read(2), 'big')
         ycoord = int.from_bytes(data.read(2), 'big')
         xcoord = int.from_bytes(data.read(2), 'big')
-        s = readSimpleString(data)
+        strings = readComplexString(data)
+
+        paragraph = site.createElement('p')
+        paragraph.style.paddingLeft = '{}px'.format(xcoord)
+
+        for s in strings:
+            text = site.createTextNode(s['TEXT'])
+            style = s['STYLE']
+
+            element = text
+
+            if isBold(style):
+                b = site.createElement('b')
+                b.append(element)
+                element = b
+
+            if isItalic(style):
+                i = site.createElement('italic')
+                i.append(element)
+                element = i
+
+            if isMonospace(style):
+                span = site.createElement('span')
+                span.append(element)
+                element = span
+                element.style.fontFamily = 'courier'
+
+            paragraph.append(element)
+
+        site.append(paragraph)
+
         print('{} : {} : {}'.format(xcoord, ycoord, s))
+
+    with open('index.html', 'w') as f2:
+        f2.write(site.toString())
+
+
+def readComplexString(f):
+    output = []
+
+    global compressionTokens
+
+    byteLen = int.from_bytes(f.read(2), 'big')
+
+    if byteLen == 0:
+        return ''
+
+    bytearr = bytearray()
+
+    bytesRead = 0
+    currentStyle = 0
+
+    while (bytesRead < byteLen):
+        b = f.read(1)
+        bytesRead += 1
+
+        if b == b'\x00':
+            # If we land on a null don't assume there is more to read
+            if bytesRead == byteLen:
+                break
+
+            tokenId = int.from_bytes(f.read(1), 'big')
+            bytesRead += 1
+
+            print('{} {}'.format(bytearr, tokenId))
+
+            if tokenId < len(compressionTokens):
+                tokenString = compressionTokens[tokenId]
+                # FC precursor indicates to capitalise the token
+                if len(bytearr) > 0 and bytearr[-1:] == b'\xfc':
+                    tokenString = tokenString.capitalize()
+                    bytearr.pop()
+                # FB precusors indicates to capitalise and append a space to the token
+                elif len(bytearr) > 0 and bytearr[-1:] == b'\xfb':
+                    tokenString = tokenString.capitalize() + ' '
+                    bytearr.pop()
+
+                token = bytes(tokenString, 'mac_roman')
+                bytearr += token
+            else:
+                print('Couldnt interpret string value {}'.format(tokenId))
+        elif b >= b'\xc1' and b <= b'\xc8':
+            if len(bytearr) > 0:
+                output.append({'TEXT': bytearr.decode('mac_roman'),
+                               'STYLE': currentStyle})
+            bytearr = bytearray()
+            currentStyle = int.from_bytes(b, 'big') - 193
+        else:
+            bytearr += b
+
+    # Strings are padded
+    if byteLen % 2 is not 0:
+        f.read(1)
+
+    if len(bytearr) > 0:
+        output.append({'TEXT': bytearr.decode('mac_roman'),
+                       'STYLE': currentStyle})
+
+    #print('{} : {}'.format(bytearr, bytearr.decode('mac_roman')))
+    return output
 
 
 def readSimpleString(data):
