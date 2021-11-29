@@ -92,6 +92,7 @@ def getTextElementFromAsset(asset):
 
 def getImageElementFromAsset(lastYCoord, xcoord, ycoord, asset):
     imageIndex = asset['IMAGE']
+    width = asset['WIDTH']
 
     global site
     global imageProvider
@@ -105,7 +106,7 @@ def getImageElementFromAsset(lastYCoord, xcoord, ycoord, asset):
         div.append(site.createTextNode('Missing image Resource!'))
         return div
 
-    imageNode = domonic.img(_src=im['path'])
+    imageNode = domonic.img(_src=im['path'], _width='{}'.format(width))
 
     y = ycoord - im['height']
 
@@ -145,6 +146,7 @@ def generateIndexFile(inputFile):
 
     site.append(ul)
 
+    os.makedirs(os.path.basename(inputFile), exist_ok=True)
     with open(os.path.join(os.path.basename(inputFile), 'index.html'), 'w') as f2:
         f2.write(site.toString())
 
@@ -185,7 +187,7 @@ def readStruct(data):
         for asset in assets:
             if 'TEXT' in asset:
                 paragraph = site.createElement('div')
-                #paragraph.style.paddingLeft = '{}px'.format(xcoord)
+                # paragraph.style.paddingLeft = '{}px'.format(xcoord)
                 paragraph.style.fontFamily = 'Arial'
                 paragraph.style.fontSize = '9pt'
                 paragraph.style.position = 'absolute'
@@ -209,17 +211,23 @@ def readStruct(data):
         f2.write(site.toString())
 
 
-def readComplexString(f):
-    print('Reading complex string at offset {:02X}'.format(f.tell()))
+def readComplexString(fin):
+    print('Reading complex string at offset {:02X}'.format(fin.tell()))
+
+    hadImage = False
 
     output = []
 
     global compressionTokens
 
-    byteLen = int.from_bytes(f.read(2), 'big')
+    byteLen = int.from_bytes(fin.read(2), 'big')
 
     if byteLen == 0:
         return ''
+
+    buffer = fin.read(byteLen)
+
+    f = BytesIO(buffer)
 
     bytearr = bytearray()
 
@@ -246,7 +254,16 @@ def readComplexString(f):
             print('{} {}'.format(bytearr, tokenId))
 
             if nextTokenModifier == b'\xf0':
-                output.append({'IMAGE': tokenId})
+                # Store whatever we have so far as a string
+                if len(bytearr) > 0:
+                    output.append({'TEXT': bytearr.decode('mac_roman'),
+                                   'STYLE': currentStyle})
+                    bytearr = bytearray()
+
+                width = int.from_bytes(f.read(2), 'big')
+                bytesRead += 2
+                output.append({'IMAGE': tokenId, 'WIDTH': width})
+                hadImage = True
             elif tokenId < len(compressionTokens):
                 tokenString = compressionTokens[tokenId]
                 if nextTokenModifier == b'\xfb':
@@ -262,6 +279,8 @@ def readComplexString(f):
                 bytearr += token
             else:
                 print('Couldnt interpret string value {}'.format(tokenId))
+            # Reset the token modifier
+            nextTokenModifier = None
         elif b >= b'\xc1' and b <= b'\xcf':
             if len(bytearr) > 0:
                 output.append({'TEXT': bytearr.decode('mac_roman'),
@@ -281,13 +300,16 @@ def readComplexString(f):
 
     # Strings are padded
     if byteLen % 2 is not 0:
-        f.read(1)
+        fin.read(1)
 
     if len(bytearr) > 0:
         output.append({'TEXT': bytearr.decode('mac_roman'),
                        'STYLE': currentStyle})
 
-    # print('{} : {}'.format(bytearr, bytearr.decode('mac_roman')))
+    if hadImage:
+        with open("images.txt", "a") as file:
+            file.write('Image found in {}\n'.format(buffer.hex()))
+        # print('{} : {}'.format(bytearr, bytearr.decode('mac_roman')))
     return output
 
 
@@ -315,17 +337,17 @@ def readPage(articleNumber, inputFileName, data):
     zinename = os.path.basename(inputFileName)
     currentDestinationFolder = os.path.join(
         zinename, '{}'.format(articleNumber))
-    #print('folder {}'.format(folder))
+    # print('folder {}'.format(folder))
     os.makedirs(currentDestinationFolder, exist_ok=True)
 
-    #print('offset {}'.format(data.tell()))
+    # print('offset {}'.format(data.tell()))
     readStruct(data)
 
     print(pageTitle)
 
 
 def extractPage(index, inputFile, pageOffset, pageEnd):
-    #print('Page Offset {:02X}'.format(pageOffset))
+    # print('Page Offset {:02X}'.format(pageOffset))
     file = open(inputFile, 'rb')
     file.seek(pageOffset)
 

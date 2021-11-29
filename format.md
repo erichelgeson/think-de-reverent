@@ -12,6 +12,8 @@ Where possible original terminology has been used to keep consistent.
 
 ## WIP Notes
 
+If a db is moved to its own directory away from the index db then none of the buttons which normally go to the index work. So the index db individually stores all the indices and files must either cross reference or follow a filename convention.
+
 Packbits compression (an apple run-length encoding) could be used. The hex 80 (128) always appears to be followed by 00 or 01 which would indicate runlength encodings of 1 or 2. After trying packbits at various offsets into the page it appears to not be the compression used. Many cases of string which appear complete being correupted by the 'decoding'.
 
 80 - No operation, treat next byte as header byte
@@ -114,3 +116,4 @@ Mode Switches (within string)
 - FB - CpTk - insert token, capitalise and insert space
 
 I believe that is the byte length is odd then you should read one additional padding zero byte at the end
+
