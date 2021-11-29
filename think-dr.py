@@ -93,6 +93,7 @@ def getTextElementFromAsset(asset):
 def getImageElementFromAsset(lastYCoord, xcoord, ycoord, asset):
     imageIndex = asset['IMAGE']
     width = asset['WIDTH']
+    xOffsetInCharacters = asset['XOFFSETCHARS']
 
     global site
     global imageProvider
@@ -118,7 +119,7 @@ def getImageElementFromAsset(lastYCoord, xcoord, ycoord, asset):
 
     div = site.createElement('div')
     div.style.position = 'absolute'
-    div.style.left = '{}px'.format(xcoord)
+    div.style.left = '{}px'.format(xcoord + (9 * xOffsetInCharacters))
     div.style.top = '{}px'.format(y)
     div.append(imageNode)
 
@@ -229,6 +230,8 @@ def readComplexString(fin):
 
     f = BytesIO(buffer)
 
+    xOffsetInCharacters = 0
+
     bytearr = bytearray()
 
     bytesRead = 0
@@ -262,7 +265,8 @@ def readComplexString(fin):
 
                 width = int.from_bytes(f.read(2), 'big')
                 bytesRead += 2
-                output.append({'IMAGE': tokenId, 'WIDTH': width})
+                output.append({'IMAGE': tokenId, 'WIDTH': width,
+                              'XOFFSETCHARS': xOffsetInCharacters})
                 hadImage = True
             elif tokenId < len(compressionTokens):
                 tokenString = compressionTokens[tokenId]
@@ -292,10 +296,12 @@ def readComplexString(fin):
         elif b >= b'\x80' and b <= b'\xd8' and not nextByteIsLiteral:
             spaceOffsetPixels = int.from_bytes(b, 'big')
             spaces = int(spaceOffsetPixels / 10)
+            xOffsetInCharacters += spaces
             for spaceIndex in range(spaces):
                 bytearr += '&nbsp;'.encode('mac_roman')
         else:
             bytearr += b
+            xOffsetInCharacters += 1
             nextByteIsLiteral = False
 
     # Strings are padded
