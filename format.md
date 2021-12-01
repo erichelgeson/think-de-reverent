@@ -12,6 +12,11 @@ Where possible original terminology has been used to keep consistent.
 
 ## WIP Notes
 
+- Develop 1991 - SYSTEM 7.0 Q & AMACINTOSH DEVELOPER TECHNICAL SUPPORT
+
+There are lines in the same paragraph receiving different styles (second one font is crazy big) which indicates that parsing the style from the string is not working correctly.
+
+
 If a db is moved to its own directory away from the index db then none of the buttons which normally go to the index work. So the index db individually stores all the indices and files must either cross reference or follow a filename convention.
 
 Packbits compression (an apple run-length encoding) could be used. The hex 80 (128) always appears to be followed by 00 or 01 which would indicate runlength encodings of 1 or 2. After trying packbits at various offsets into the page it appears to not be the compression used. Many cases of string which appear complete being correupted by the 'decoding'.
@@ -112,8 +117,10 @@ Mode Switches (within string)
 - C1 - Bold
 - C2 - Italic
 - C3 - Bold + Italic
-- FC - CpTk - insert token and capitalise
-- FB - CpTk - insert token, capitalise and insert space
+- FB - CpTk - insert capitalised token, then a space character 
+- FC - CpTk - insert capitalised token
+- FD - CpTk - insert token and insert space after
+- FE - CpTk - insert space and then insert token
 
 I believe that is the byte length is odd then you should read one additional padding zero byte at the end
 

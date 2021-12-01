@@ -7,7 +7,7 @@ import pagedirectory
 import compressiontokens
 import images
 import xdef
-
+import finf
 import packbits
 
 import domonic
@@ -17,8 +17,25 @@ from io import BytesIO
 compressionTokens = []
 imageProvider = ''
 currentDestinationFolder = ''
+fontInfo = ''
 
 site = ''
+
+
+def printLog(s):
+    with open('log.txt', 'a') as f2:
+        f2.write('{}\n'.format(s))
+
+
+def printError(s):
+    with open('error.txt', 'a') as f2:
+        f2.write('{}\n'.format(s))
+
+
+def printStyle(s):
+    with open('styles.txt', 'a') as f2:
+        f2.write('{}\n'.format(s))
+
 
 styleMap = {
     0: ['bold'],
@@ -62,14 +79,33 @@ def isHeading1(styleIndex):
 
 def getTextElementFromAsset(asset):
     global site
+    global fontInfo
     text = site.createTextNode(asset['TEXT'])
-    style = asset['STYLE']
+    styleIndex = asset['STYLE']
 
-    if isHeading1(style):
-        div = site.createElement('div')
-        div.append(text)
-        div.style.fontSize = '16px'
-        return div
+    span = site.createElement('span')
+    span.append(text)
+    print('Style Index : {} Style Count : {}'.format(styleIndex, len(fontInfo)))
+
+    style = fontInfo[styleIndex + 1]
+
+    span.style.fontSize = style['SIZE']
+
+    if 'BOLD' in style:
+        span.style.fontWeight = 'bold'
+
+    if 'ITALIC' in style:
+        span.style.fontStyle = 'italic'
+
+    if 'FONT' in style:
+        span.style.fontFamily = style['FONT']
+
+    return span
+    # if isHeading1(style):
+    #    div = site.createElement('div')
+    #    div.append(text)
+    #    div.style.fontSize = '16px'
+    #    return div
 
     if isBold(style):
         b = site.createElement('b')
@@ -129,11 +165,24 @@ def getImageElementFromAsset(lastYCoord, xcoord, ycoord, asset):
 def generateIndexFile(inputFile):
     global pages
     global site
+
     pages = xdef.XDef().get(inputFile)
 
     site = domonic.html()
 
+    # l1 = domonic.link(_href="https://fonts.googleapis.com", _rel="preconnect")
+    # l2 = domonic.link(_href="https://fonts.gstatic.com",
+    # _rel = "preconnect", __crossorigin = "anonymous")
+    # l3 = domonic.link(_href="https://fonts.googleapis.com/css2?family=Barlow&display=swap",
+    # _rel="stylesheet")
+
+    # site.append(l1)
+    # site.append(l2)
+    # site.append(l3)
+
     ul = domonic.ul()
+    # ul.style.fontFamily = "'Barlow', sans-serif"
+    ul.style.fontFamily = "'Arial'"
 
     for pageIndex in range(0, len(pages)):
         li = domonic.li()
@@ -152,21 +201,34 @@ def generateIndexFile(inputFile):
         f2.write(site.toString())
 
 
-def readStruct(data):
+def readStruct(articleNumber, data):
+    printLog('reading struct at offset {}'.format(data.tell()))
+
     global site
     global currentDestinationFolder
     site = domonic.html()
+    l1 = domonic.link(_href="https://fonts.googleapis.com", _rel="preconnect")
+    l2 = domonic.link(_href="https://fonts.gstatic.com",
+                      _rel="preconnect", __crossorigin="anonymous")
+    l3 = domonic.link(_href="https://fonts.googleapis.com/css2?family=Barlow&display=swap",
+                      _rel="stylesheet")
+    # site.append(l1)
+    # site.append(l2)
+    # site.append(l3)
+
     lastYCoord = 0
 
-    print('reading struct at offset {}'.format(data.tell()))
+    stringCount = int.from_bytes(data.read(2), 'big')
 
-    unknown = int.from_bytes(data.read(2), 'big')
-    stringCount = unknown
+    while stringCount == 0:
+        stringCount = int.from_bytes(data.read(2), 'big')
 
-    if unknown > 128:
+    if stringCount > 254 or stringCount == 0:
         stringCount = int.from_bytes(data.read(2), 'big')
     # else:
     #    unknown2 = int.from_bytes(data.read(2), 'big')
+
+    printLog('Reading Struct with {} strings in it'.format(stringCount))
 
     container = site.createElement('div')
     container.style.backgroundColor = 'white'
@@ -177,19 +239,29 @@ def readStruct(data):
     site.append(container)
     site.style.backgroundColor = '#777777'
 
-    print('unknown {} count {}'.format(unknown, stringCount))
+    stylesUsed = []
+
+    lastStyle = None
     for i in range(0, stringCount):
         print('reading string {}'.format(i))
         unknown2 = int.from_bytes(data.read(2), 'big')
+        printLog('String {} unknown value {}'.format(i, unknown2))
+
         ycoord = int.from_bytes(data.read(2), 'big')
         xcoord = int.from_bytes(data.read(2), 'big')
-        assets = readComplexString(data)
+        assets = readComplexString(data, lastStyle)
 
         for asset in assets:
             if 'TEXT' in asset:
+                style = asset['STYLE']
+
+                if not style in stylesUsed:
+                    stylesUsed.append(style)
+
                 paragraph = site.createElement('div')
                 # paragraph.style.paddingLeft = '{}px'.format(xcoord)
-                paragraph.style.fontFamily = 'Arial'
+                #paragraph.style.fontFamily = "'Barlow', sans-serif"
+                paragraph.style.fontFamily = "'Arial', sans-serif"
                 paragraph.style.fontSize = '9pt'
                 paragraph.style.position = 'absolute'
                 paragraph.style.padding = '0'
@@ -198,6 +270,8 @@ def readStruct(data):
                 paragraph.style.top = '{}px'.format(ycoord)
                 paragraph.append(getTextElementFromAsset(asset))
                 container.append(paragraph)
+
+                lastStyle = style
             if 'IMAGE' in asset:
                 container.append(getImageElementFromAsset(
                     lastYCoord, xcoord, ycoord, asset))
@@ -211,9 +285,11 @@ def readStruct(data):
     with open(os.path.join(currentDestinationFolder, 'index.html'), 'w') as f2:
         f2.write(site.toString())
 
+    printStyle('Article {} Styles Used {}'.format(articleNumber, stylesUsed))
 
-def readComplexString(fin):
-    print('Reading complex string at offset {:02X}'.format(fin.tell()))
+
+def readComplexString(fin, lastStyle):
+    print('Reading complex string at offset 0x{:02X}'.format(fin.tell()))
 
     hadImage = False
 
@@ -237,6 +313,9 @@ def readComplexString(fin):
     bytesRead = 0
     currentStyle = 0
 
+    if lastStyle is not None:
+        currentStyle = lastStyle
+
     nextByteIsLiteral = False
     nextTokenModifier = None
 
@@ -256,7 +335,7 @@ def readComplexString(fin):
 
             print('{} {}'.format(bytearr, tokenId))
 
-            if nextTokenModifier == b'\xf0':
+            if nextTokenModifier == b'\xf0':  # Image
                 # Store whatever we have so far as a string
                 if len(bytearr) > 0:
                     output.append({'TEXT': bytearr.decode('mac_roman'),
@@ -338,7 +417,7 @@ def readPage(articleNumber, inputFileName, data):
 
     titleOffset = 6
     data.seek(titleOffset)
-    pageTitle = readComplexString(data)[0]['TEXT']
+    pageTitle = readComplexString(data, None)[0]['TEXT']
 
     zinename = os.path.basename(inputFileName)
     currentDestinationFolder = os.path.join(
@@ -347,9 +426,10 @@ def readPage(articleNumber, inputFileName, data):
     os.makedirs(currentDestinationFolder, exist_ok=True)
 
     # print('offset {}'.format(data.tell()))
-    readStruct(data)
+    readStruct(articleNumber, data)
 
-    print(pageTitle)
+    printLog('Finished reading article {} titled {} at offset {}'.format(
+        articleNumber, pageTitle, data.tell()))
 
 
 def extractPage(index, inputFile, pageOffset, pageEnd):
@@ -363,6 +443,7 @@ def extractPage(index, inputFile, pageOffset, pageEnd):
 
     readPage(index, inputFile, BytesIO(data))
 
+    printLog('Page contains {} bytes'.format(len(data)))
     # sys.exit(0)
 
 
@@ -374,11 +455,31 @@ def extractFile(inputFile):
     compressionTokens = compressiontokens.CompressionTokens().get(inputFile)
     global imageProvider
     imageProvider = images.ImageProvider(inputFile)
+    global fontInfo
+    fontInfo = finf.FInf().get(inputFile)
 
     pages = pageDir.get(inputFile)
+
+    finalPageOffset = pages[len(pages) - 1]
+    fileSize = os.stat(inputFile).st_size
+
+    # When the final PgDr marker is the file size (like with Develop articles) the index page appears to be first in the file, otherwise its the last page
+    indexPageIndex = len(pages) - 1
+    if finalPageOffset == fileSize:
+        indexPageIndex = 0
+
     for i in range(0, len(pages)):
+        pageStart = pages[i]
+
+        pageEnd = os.stat(inputFile).st_size
+
         if i < len(pages) - 1:
-            extractPage(i, inputFile, pages[i], pages[i+1])
+            pageEnd = pages[i + 1]
+
+        try:
+            extractPage(i, inputFile, pageStart, pageEnd)
+        except:
+            print('Catastrophic Failure to parse page {}'.format(i))
 
 
 def usage():
@@ -411,6 +512,9 @@ def main(argv):
         sys.exit(2)
 
     print("Input file : {}".format(inputfile))
+
+    os.system('rm log.txt')
+    os.system('rm styles.txt')
 
     extractFile(inputfile)
 
