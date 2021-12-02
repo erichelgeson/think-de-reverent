@@ -1,6 +1,7 @@
 import rez
 import os
 import shutil
+import command
 from PIL import Image
 
 
@@ -20,16 +21,17 @@ class ImageProvider:
         with open(os.path.join('tmp', 'temp_pict.PICT'), 'w+b') as f:
             f.write(pictResource.data)
 
-        os.system(
-            'deark {} -od {}'.format(os.path.join('tmp', 'temp_pict.PICT'), 'tmp'))
-        print(os.listdir(os.path.join('.', 'tmp')))
+        command.Command(
+            'deark {} -od {}'.format(os.path.join('tmp', 'temp_pict.PICT'), 'tmp')).run()
+        #print(os.listdir(os.path.join('.', 'tmp')))
 
         try:
             numberOfStrips = len([name for name in os.listdir(os.path.join('.', 'tmp')) if os.path.isfile(os.path.join('.', 'tmp',
                                                                                                                        name)) and name.startswith('output.')])
-            print('number of strips {}'.format(numberOfStrips))
+            #print('number of strips {}'.format(numberOfStrips))
             if numberOfStrips > 1:
-                os.system('convert -append tmp/*.png tmp/{}.png'.format(index))
+                os.system(
+                    'convert -append tmp/*.png tmp/{}.png'.format(index))
             else:
                 os.system('mv tmp/output.000.png tmp/{}.png'.format(index))
 

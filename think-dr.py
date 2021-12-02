@@ -11,15 +11,18 @@ import finf
 import packbits
 
 import domonic
+from curses import wrapper
+
 
 from io import BytesIO
 
 compressionTokens = []
 imageProvider = ''
 currentDestinationFolder = ''
-fontInfo = ''
+fontMapper = ''
 
 site = ''
+inputFile = None
 
 
 def printLog(s):
@@ -79,15 +82,15 @@ def isHeading1(styleIndex):
 
 def getTextElementFromAsset(asset):
     global site
-    global fontInfo
+    global fontMapper
     text = site.createTextNode(asset['TEXT'])
     styleIndex = asset['STYLE']
 
     span = site.createElement('span')
     span.append(text)
-    print('Style Index : {} Style Count : {}'.format(styleIndex, len(fontInfo)))
+    #print('Style Index : {} Style Count : {}'.format(styleIndex, len(fontInfo)))
 
-    style = fontInfo[styleIndex + 1]
+    style = fontMapper.get(styleIndex + 1)
 
     span.style.fontSize = style['SIZE']
 
@@ -243,7 +246,7 @@ def readStruct(articleNumber, data):
 
     lastStyle = None
     for i in range(0, stringCount):
-        print('reading string {}'.format(i))
+        #print('reading string {}'.format(i))
         unknown2 = int.from_bytes(data.read(2), 'big')
         printLog('String {} unknown value {}'.format(i, unknown2))
 
@@ -276,7 +279,7 @@ def readStruct(articleNumber, data):
                 container.append(getImageElementFromAsset(
                     lastYCoord, xcoord, ycoord, asset))
 
-        print('{} : {} : {}'.format(xcoord, ycoord, asset))
+        #print('{} : {} : {}'.format(xcoord, ycoord, asset))
 
         lastYCoord = ycoord
 
@@ -289,7 +292,7 @@ def readStruct(articleNumber, data):
 
 
 def readComplexString(fin, lastStyle):
-    print('Reading complex string at offset 0x{:02X}'.format(fin.tell()))
+    #print('Reading complex string at offset 0x{:02X}'.format(fin.tell()))
 
     hadImage = False
 
@@ -333,7 +336,7 @@ def readComplexString(fin, lastStyle):
             tokenId = int.from_bytes(f.read(1), 'big')
             bytesRead += 1
 
-            print('{} {}'.format(bytearr, tokenId))
+            #print('{} {}'.format(bytearr, tokenId))
 
             if nextTokenModifier == b'\xf0':  # Image
                 # Store whatever we have so far as a string
@@ -361,7 +364,7 @@ def readComplexString(fin, lastStyle):
                 token = bytes(tokenString, 'mac_roman')
                 bytearr += token
             else:
-                print('Couldnt interpret string value {}'.format(tokenId))
+                printError('Couldnt interpret string value {}'.format(tokenId))
             # Reset the token modifier
             nextTokenModifier = None
         elif b >= b'\xc1' and b <= b'\xcf':
@@ -447,16 +450,22 @@ def extractPage(index, inputFile, pageOffset, pageEnd):
     # sys.exit(0)
 
 
-def extractFile(inputFile):
+def extractFile(stdscr):
+    stdscr.clear()
+
+    global inputFile
+
+    stdscr.addstr(1, 1, 'Generating index file...')
     generateIndexFile(inputFile)
 
+    stdscr.refresh()
     pageDir = pagedirectory.PageDirectory()
     global compressionTokens
     compressionTokens = compressiontokens.CompressionTokens().get(inputFile)
     global imageProvider
     imageProvider = images.ImageProvider(inputFile)
-    global fontInfo
-    fontInfo = finf.FInf().get(inputFile)
+    global fontMapper
+    fontMapper = finf.FontMapper(inputFile)
 
     pages = pageDir.get(inputFile)
 
@@ -477,9 +486,13 @@ def extractFile(inputFile):
             pageEnd = pages[i + 1]
 
         try:
+            stdscr.addstr(
+                3, 1, 'Extracting page {} of {}...'.format(i, len(pages)))
+            stdscr.refresh()
+
             extractPage(i, inputFile, pageStart, pageEnd)
         except:
-            print('Catastrophic Failure to parse page {}'.format(i))
+            printError('Catastrophic Failure to parse page {}'.format(i))
 
 
 def usage():
@@ -487,6 +500,7 @@ def usage():
 
 
 def main(argv):
+    global inputFile
     print("Think De Reverent")
     print("=================")
 
@@ -496,27 +510,27 @@ def main(argv):
         usage()
         sys.exit(2)
 
-    inputfile = None
+    inputFile = None
 
     for opt, arg in opts:
         if opt == '-h':
             usage()
             sys.exit()
         elif opt in ("-i", "--ifile"):
-            inputfile = arg
+            inputFile = arg
         elif opt in ("-o", "--ofile"):
             outputfile = arg
 
-    if inputfile is None:
+    if inputFile is None:
         print("Input file must be specified")
         sys.exit(2)
 
-    print("Input file : {}".format(inputfile))
+    print("Input file : {}".format(inputFile))
 
     os.system('rm log.txt')
     os.system('rm styles.txt')
 
-    extractFile(inputfile)
+    wrapper(extractFile)
 
 
 if __name__ == "__main__":

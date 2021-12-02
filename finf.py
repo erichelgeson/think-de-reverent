@@ -16,26 +16,58 @@ from io import BytesIO
 # 2 bytes - ? tends to be 0x0003
 
 
-class FInf:
+class FontMapper:
 
-    def get(self, fileName):
-        fontInfos = []
+    def __init__(self, fileName):
+        self.fileName = fileName
+        self.__load()
 
-        finfResources = rez.get(fileName, 'FInf')
+    def get(self, id):
+        return self.__fontInfos[id]
+
+    def fontIDToFamily(self, id):
+
+        default = 'Arial'
+        codeFont = 'Courier'
+
+        fontIDToNameMap = {
+            0: default,  # System Font
+            1: default,  # Application Font
+            2: default,  # New York
+            3: default,  # Geneva
+            4: codeFont,  # Monaco
+            5: default,  # Venice
+            6: default,  # London
+            7: default,  # Athens
+            8: default,  # San Francisco
+            9: default,  # Toronto
+            10: default,
+            11: default,  # Cairo
+            12: default,  # Los Angeles
+            20: 'Times',  # Times
+            21: default,  # Helvetica
+            22: 'Courier',  # Courier
+            23: default,  # Symbol
+            24: default   # Mobile
+        }
+        return fontIDToNameMap[id]
+
+    def __load(self):
+        self.__fontInfos = []
+
+        finfResources = rez.get(self.fileName, 'FInf')
 
         for res in finfResources:
             f = BytesIO(res.data)
             while f.tell() < len(res.data):
-                A = int.from_bytes(f.read(2), 'big')
+                FONTID = int.from_bytes(f.read(2), 'big')
                 SIZE = int.from_bytes(f.read(2), 'big')
                 C = int.from_bytes(f.read(2), 'big')
                 D = int.from_bytes(f.read(2), 'big')
                 E = int.from_bytes(f.read(2), 'big')
 
                 style = {'SIZE': SIZE}
-
-                if A == 4:
-                    style['FONT'] = 'Courier'
+                style['FONT'] = self.fontIDToFamily(FONTID)
 
                 if C & 1 != 0:
                     style['BOLD'] = True
@@ -58,6 +90,4 @@ class FInf:
                 if C & 32 != 0:
                     style['EXTENDED'] = True
 
-                fontInfos.append(style)
-
-        return fontInfos
+                self.__fontInfos.append(style)
