@@ -17,7 +17,13 @@ Previous I'd used DumpHFS to dump the content of an emulator .dsk image out to h
 
 - Python 3
 - deark - (utility to convert PICT resources to PNG, so good it doesn't even need headers) - https://github.com/jsummers/deark
+- Imagemagick - to combine PNG when they come out as strips instead of whole images
+  
+# Python Libraries
 
+- rsrcfork
+- domonic
+- curses
 
 # Contributing
 
