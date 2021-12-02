@@ -14,11 +14,14 @@ class XDef:
     def get(self, fileName):
         pages = {}
 
-        xdefResources = rez.get(fileName, 'xdef')
-        for res in xdefResources:
-            f = BytesIO(res.data)
+        for id in range(128, 255):
+            data = rez.getIndividualData(fileName, 'xdef', id)
+            if data is None:
+                break
+
+            f = BytesIO(data)
             unknown = int.from_bytes(f.read(2), 'big')
-            while f.tell() < len(res.data):
+            while f.tell() < len(data):
                 pageNumber = int.from_bytes(f.read(2), 'big')
                 pageNameLengthBytes = int.from_bytes(f.read(1), 'big')
                 pageName = f.read(pageNameLengthBytes).decode('mac_roman')

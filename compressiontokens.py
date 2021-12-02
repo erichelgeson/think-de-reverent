@@ -6,19 +6,23 @@ class CompressionTokens:
     def get(self, fileName):
         tokens = []
 
-        compressionTokenResources = rez.get(fileName, 'CpTk')
-        for res in compressionTokenResources:
-            filelength = len(res.data)
+        data = rez.getIndividualData(
+            fileName, 'CpTk', 128)
 
-            offset = 2
-            while (offset < filelength):
-                bytearr = bytearray()
-                byteLen = res.data[offset]
+        if data is None:
+            return tokens
 
-                for i in range(0, byteLen):
-                    bytearr += res.data[offset + i + 1].to_bytes(1, 'big')
+        filelength = len(data)
 
-                tokens.append(bytearr.decode('mac_roman'))
-                offset += 32
+        offset = 2
+        while (offset < filelength):
+            bytearr = bytearray()
+            byteLen = data[offset]
+
+            for i in range(0, byteLen):
+                bytearr += data[offset + i + 1].to_bytes(1, 'big')
+
+            tokens.append(bytearr.decode('mac_roman'))
+            offset += 32
 
         return tokens

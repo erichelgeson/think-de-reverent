@@ -7,12 +7,10 @@ import pagedirectory
 import compressiontokens
 import images
 import xdef
-import finf
-import packbits
+import font
 
 import domonic
 from curses import wrapper
-
 
 from io import BytesIO
 
@@ -40,93 +38,16 @@ def printStyle(s):
         f2.write('{}\n'.format(s))
 
 
-styleMap = {
-    0: ['bold'],
-    1: [],
-    2: [],
-    3: ['bold'],
-    4: ['bold', 'h1'],
-    5: [],
-    6: ['italic'],
-    7: ['monospace'],
-    8: [],
-    9: [],
-    10: [],
-    11: [],
-    12: [],
-    13: [],
-    14: [],
-    15: []
-}
-
-
-def isBold(styleIndex):
-    global styleMap
-    return 'bold' in styleMap[styleIndex]
-
-
-def isItalic(styleIndex):
-    global styleMap
-    return 'italic' in styleMap[styleIndex]
-
-
-def isMonospace(styleIndex):
-    global styleMap
-    return 'monospace' in styleMap[styleIndex]
-
-
-def isHeading1(styleIndex):
-    global styleMap
-    return 'h1' in styleMap[styleIndex]
-
-
 def getTextElementFromAsset(asset):
     global site
     global fontMapper
     text = site.createTextNode(asset['TEXT'])
     styleIndex = asset['STYLE']
 
-    span = site.createElement('span')
+    span = domonic.span(_class="style{}".format(styleIndex + 1))
     span.append(text)
-    #print('Style Index : {} Style Count : {}'.format(styleIndex, len(fontInfo)))
-
-    style = fontMapper.get(styleIndex + 1)
-
-    span.style.fontSize = style['SIZE']
-
-    if 'BOLD' in style:
-        span.style.fontWeight = 'bold'
-
-    if 'ITALIC' in style:
-        span.style.fontStyle = 'italic'
-
-    if 'FONT' in style:
-        span.style.fontFamily = style['FONT']
 
     return span
-    # if isHeading1(style):
-    #    div = site.createElement('div')
-    #    div.append(text)
-    #    div.style.fontSize = '16px'
-    #    return div
-
-    if isBold(style):
-        b = site.createElement('b')
-        b.append(text)
-        return b
-
-    if isItalic(style):
-        i = site.createElement('i')
-        i.append(text)
-        return i
-
-    if isMonospace(style):
-        span = site.createElement('span')
-        span.append(text)
-        span.style.fontFamily = 'courier'
-        return span
-
-    return text
 
 
 def getImageElementFromAsset(lastYCoord, xcoord, ycoord, asset):
@@ -204,6 +125,29 @@ def generateIndexFile(inputFile):
         f2.write(site.toString())
 
 
+def generateCSS():
+    global inputFile
+    global fontMapper
+
+    zinename = os.path.basename(inputFile)
+    cssFilename = os.path.join(zinename, 'default.css')
+
+    with open(cssFilename, 'w') as f:
+        for id in range(0, fontMapper.count()):
+            style = fontMapper.get(id)
+            f.write('.style{} {{\n'.format(id))
+            f.write('\tfont-family: {};\n'.format(style['FONT']))
+            f.write('\tfont-size: {};\n'.format(style['SIZE']))
+
+            if 'BOLD' in style:
+                f.write('\tfont-weight: bold;\n')
+
+            if 'ITALIC' in style:
+                f.write('\tfont-style: italic;\n')
+
+            f.write('}\n')
+
+
 def readStruct(articleNumber, data):
     printLog('reading struct at offset {}'.format(data.tell()))
 
@@ -219,6 +163,9 @@ def readStruct(articleNumber, data):
     # site.append(l2)
     # site.append(l3)
 
+    dbStyle = domonic.link(_href="../default.css",
+                           _rel="stylesheet")
+
     lastYCoord = 0
 
     stringCount = int.from_bytes(data.read(2), 'big')
@@ -233,9 +180,14 @@ def readStruct(articleNumber, data):
 
     printLog('Reading Struct with {} strings in it'.format(stringCount))
 
+    head = site.createElement('head')
+    head.append(domonic.meta(_content='text/html; charset=utf-8'))
+    head.append(dbStyle)
+    site.append(head)
+
     container = site.createElement('div')
     container.style.backgroundColor = 'white'
-    container.style.width = '490px'
+    container.style.width = '450px'
     container.style.margin = 'auto'
     container.style.position = 'relative'
 
@@ -264,8 +216,8 @@ def readStruct(articleNumber, data):
                 paragraph = site.createElement('div')
                 # paragraph.style.paddingLeft = '{}px'.format(xcoord)
                 #paragraph.style.fontFamily = "'Barlow', sans-serif"
-                paragraph.style.fontFamily = "'Arial', sans-serif"
-                paragraph.style.fontSize = '9pt'
+                #paragraph.style.fontFamily = "'Arial', sans-serif"
+                #paragraph.style.fontSize = '9pt'
                 paragraph.style.position = 'absolute'
                 paragraph.style.padding = '0'
                 paragraph.style.margin = '0'
@@ -450,22 +402,23 @@ def extractPage(index, inputFile, pageOffset, pageEnd):
     # sys.exit(0)
 
 
-def extractFile(stdscr):
-    stdscr.clear()
+def extractFile():
+   # stdscr.clear()
 
     global inputFile
 
-    stdscr.addstr(1, 1, 'Generating index file...')
+    #stdscr.addstr(1, 1, 'Generating index file...')
     generateIndexFile(inputFile)
 
-    stdscr.refresh()
+    # stdscr.refresh()
     pageDir = pagedirectory.PageDirectory()
     global compressionTokens
     compressionTokens = compressiontokens.CompressionTokens().get(inputFile)
     global imageProvider
     imageProvider = images.ImageProvider(inputFile)
     global fontMapper
-    fontMapper = finf.FontMapper(inputFile)
+    fontMapper = font.FontMapper(inputFile)
+    generateCSS()
 
     pages = pageDir.get(inputFile)
 
@@ -486,13 +439,14 @@ def extractFile(stdscr):
             pageEnd = pages[i + 1]
 
         try:
-            stdscr.addstr(
-                3, 1, 'Extracting page {} of {}...'.format(i, len(pages)))
-            stdscr.refresh()
+         #       stdscr.addstr(
+         #           3, 1, 'Extracting page {} of {}...'.format(i, len(pages)))
+         #       stdscr.refresh()
 
             extractPage(i, inputFile, pageStart, pageEnd)
-        except:
-            printError('Catastrophic Failure to parse page {}'.format(i))
+        except Exception as e:
+            printError(
+                'Catastrophic Failure to parse page {} : {}'.format(i, e))
 
 
 def usage():
@@ -527,10 +481,11 @@ def main(argv):
 
     print("Input file : {}".format(inputFile))
 
+    os.system('rm error.txt')
     os.system('rm log.txt')
     os.system('rm styles.txt')
 
-    wrapper(extractFile)
+    extractFile()
 
 
 if __name__ == "__main__":

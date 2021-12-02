@@ -52,42 +52,44 @@ class FontMapper:
         }
         return fontIDToNameMap[id]
 
+    def count(self):
+        return len(self.__fontInfos)
+
     def __load(self):
         self.__fontInfos = []
 
-        finfResources = rez.get(self.fileName, 'FInf')
+        data = rez.getIndividualData(self.fileName, 'FInf', 128)
 
-        for res in finfResources:
-            f = BytesIO(res.data)
-            while f.tell() < len(res.data):
-                FONTID = int.from_bytes(f.read(2), 'big')
-                SIZE = int.from_bytes(f.read(2), 'big')
-                C = int.from_bytes(f.read(2), 'big')
-                D = int.from_bytes(f.read(2), 'big')
-                E = int.from_bytes(f.read(2), 'big')
+        f = BytesIO(data)
+        while f.tell() < len(data):
+            FONTID = int.from_bytes(f.read(2), 'big')
+            SIZE = int.from_bytes(f.read(2), 'big')
+            C = int.from_bytes(f.read(2), 'big')
+            D = int.from_bytes(f.read(2), 'big')
+            E = int.from_bytes(f.read(2), 'big')
 
-                style = {'SIZE': SIZE}
-                style['FONT'] = self.fontIDToFamily(FONTID)
+            style = {'SIZE': SIZE}
+            style['FONT'] = self.fontIDToFamily(FONTID)
 
-                if C & 1 != 0:
-                    style['BOLD'] = True
+            if C & 1 != 0:
+                style['BOLD'] = True
 
-                if C & 2 != 0:
-                    style['ITALIC'] = True
+            if C & 2 != 0:
+                style['ITALIC'] = True
 
-                if C & 4 != 0:
-                    style['UNDERLINED'] = True
+            if C & 4 != 0:
+                style['UNDERLINED'] = True
 
-                if C & 8 != 0:
-                    style['OUTLINED'] = True
+            if C & 8 != 0:
+                style['OUTLINED'] = True
 
-                if C & 16 != 0:
-                    style['SHADOWED'] = True
+            if C & 16 != 0:
+                style['SHADOWED'] = True
 
-                if C & 32 != 0:
-                    style['CONDENSED'] = True
+            if C & 32 != 0:
+                style['CONDENSED'] = True
 
-                if C & 32 != 0:
-                    style['EXTENDED'] = True
+            if C & 32 != 0:
+                style['EXTENDED'] = True
 
-                self.__fontInfos.append(style)
+            self.__fontInfos.append(style)

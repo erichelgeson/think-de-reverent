@@ -11,15 +11,15 @@ class ImageProvider:
         self.fileName = fileName
 
     def generateAndReturnPath(self, destinationFolder, index):
-        pictResource = rez.getIndividual(self.fileName, 'PICT', index)
-        if pictResource is None:
+        data = rez.getIndividualData(self.fileName, 'PICT', index)
+        if data is None:
             return None
 
         shutil.rmtree('tmp', ignore_errors=True)
         os.makedirs('tmp', exist_ok=True)
 
         with open(os.path.join('tmp', 'temp_pict.PICT'), 'w+b') as f:
-            f.write(pictResource.data)
+            f.write(data)
 
         command.Command(
             'deark {} -od {}'.format(os.path.join('tmp', 'temp_pict.PICT'), 'tmp')).run()

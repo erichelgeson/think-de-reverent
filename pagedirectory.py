@@ -10,8 +10,7 @@ import struct
 class PageDirectory:
 
     def get(self, fileName):
-        pageDirectoryResources = rez.get(fileName, 'PgDr')
-        for res in pageDirectoryResources:
-            pageDirectory = struct.unpack(
-                '>' + 'I'*(len(res.data) >> 2), res.data)
-            return pageDirectory
+        data = rez.getIndividualData(fileName, 'PgDr', 128)
+        pageDirectory = struct.unpack(
+            '>' + 'I'*(len(data) >> 2), data)
+        return pageDirectory
