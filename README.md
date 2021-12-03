@@ -9,7 +9,7 @@ I have no affiliation with THINK. This program is purely made through guesswork,
 
 # How would you get content?
 
-One way would be to use an emulator like Basilisk II, load a .toast image you've made of your MacTech CDROM 1-17, whilst also having your 'unix' drive mapped and then drag the .DR files to your host machine.
+One way would be to use an emulator like Basilisk II, load a .toast image you've made of your MacTech CDROM 1-17, whilst also having your 'unix' drive mapped and then drag the files to your host machine.
 
 Previous I'd used DumpHFS to dump the content of an emulator .dsk image out to host machine and include .rdump files, these can be parsed using the macresources python library, but since its a text format its a lot slower, hence the switch to rsrc.
 
@@ -24,6 +24,8 @@ Previous I'd used DumpHFS to dump the content of an emulator .dsk image out to h
 - rsrcfork
 - domonic
 - curses
+
+```pip3 install rsrcfork domonic curses```
 
 # Usage
 
