@@ -25,6 +25,10 @@ Previous I'd used DumpHFS to dump the content of an emulator .dsk image out to h
 - domonic
 - curses
 
+# Usage
+
+```python3 think-dr.py -i <databasefile>```
+
 # Contributing
 
 Please help!
