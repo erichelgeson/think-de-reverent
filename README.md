@@ -1,7 +1,7 @@
 # Intro
 
-Decoder for archaic THINK databases.
-Maybe you used the THINK database tool back in the day, lost your original HTML and want your files back in a modern format?
+Decoder for archaic THINK Reference databases.
+Maybe you used the THINK Reference Compiler tool back in the day, lost your original HTML and want your files back in a modern format?
 
 # Disclaimer
 
