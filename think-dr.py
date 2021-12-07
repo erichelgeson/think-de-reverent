@@ -8,8 +8,8 @@ import compressiontokens
 import images
 import xdef
 import font
+import html
 
-import domonic
 from curses import wrapper
 
 from io import BytesIO
@@ -19,7 +19,6 @@ imageProvider = ''
 currentDestinationFolder = ''
 fontMapper = ''
 
-site = ''
 inputFile = None
 
 
@@ -38,138 +37,42 @@ def printStyle(s):
         f2.write('{}\n'.format(s))
 
 
-def getTextElementFromAsset(asset):
-    global site
-    global fontMapper
-    text = site.createTextNode(asset['TEXT'])
-    styleIndex = asset['STYLE']
-
-    span = domonic.span(_class="style{}".format(styleIndex + 1))
-    span.append(text)
-
-    return span
-
-
-def getImageElementFromAsset(lastYCoord, xcoord, ycoord, asset):
-    imageIndex = asset['IMAGE']
-    width = asset['WIDTH']
-    xOffsetInCharacters = asset['XOFFSETCHARS']
-
-    global site
-    global imageProvider
-    global currentDestinationFolder
-
-    im = imageProvider.generateAndReturnPath(
-        currentDestinationFolder, imageIndex)
-
-    if im is None:
-        div = site.createElement('div')
-        div.append(site.createTextNode('Missing image Resource!'))
-        return div
-
-    imageNode = domonic.img(_src=im['path'], _width='{}'.format(width))
-
-    y = ycoord - im['height']
-
-    # Nasty Hacks
-    if y < 0:
-        y = 0
-    if y < lastYCoord + 11:
-        y = lastYCoord + 11
-
-    div = site.createElement('div')
-    div.style.position = 'absolute'
-    div.style.left = '{}px'.format(xcoord + (9 * xOffsetInCharacters))
-    div.style.top = '{}px'.format(y)
-    div.append(imageNode)
-
-    return div
-
-
-def generateIndexFile(inputFile):
+def generateIndexFile(inputFile, destinationFolder):
     global pages
-    global site
+    global fontMapper
+    global imageProvider
+
+    print('Generating index file at {}'.format(inputFile))
+    outputPage = html.HTML(os.path.join(
+        destinationFolder, 'index.html'), fontMapper, imageProvider)
 
     pages = xdef.XDef().get(inputFile)
 
-    site = domonic.html()
-
-    # l1 = domonic.link(_href="https://fonts.googleapis.com", _rel="preconnect")
-    # l2 = domonic.link(_href="https://fonts.gstatic.com",
-    # _rel = "preconnect", __crossorigin = "anonymous")
-    # l3 = domonic.link(_href="https://fonts.googleapis.com/css2?family=Barlow&display=swap",
-    # _rel="stylesheet")
-
-    # site.append(l1)
-    # site.append(l2)
-    # site.append(l3)
-
-    ul = domonic.ul()
-    # ul.style.fontFamily = "'Barlow', sans-serif"
-    ul.style.fontFamily = "'Arial'"
+    listOfLinks = []
 
     for pageIndex in range(0, len(pages)):
-        li = domonic.li()
-        path = '{}/index.html'.format(pageIndex)
         title = pages[pageIndex]
-        container = domonic.a(_href=path)
-        text = site.createTextNode(title)
-        container.append(text)
-        li.append(container)
-        ul.append(li)
+        link = {'INDEX': pageIndex, 'TEXT': title}
+        listOfLinks.append(link)
 
-    site.append(ul)
+    outputPage.addListOfLinks(listOfLinks)
 
-    os.makedirs(os.path.basename(inputFile), exist_ok=True)
-    with open(os.path.join(os.path.basename(inputFile), 'index.html'), 'w') as f2:
-        f2.write(site.toString())
+    outputPage.generateCSS()
+    outputPage.generateHTML()
 
 
-def generateCSS():
-    global inputFile
+def readStruct(destinationFileName, articleNumber, data):
     global fontMapper
+    global imageProvider
 
-    zinename = os.path.basename(inputFile)
-    cssFilename = os.path.join(zinename, 'default.css')
-
-    with open(cssFilename, 'w') as f:
-        for id in range(0, fontMapper.count()):
-            style = fontMapper.get(id)
-            f.write('.style{} {{\n'.format(id))
-            f.write('\tfont-family: {};\n'.format(style['FONT']))
-            f.write('\tfont-size: {};\n'.format(style['SIZE']))
-
-            if 'BOLD' in style:
-                f.write('\tfont-weight: bold;\n')
-
-            if 'ITALIC' in style:
-                f.write('\tfont-style: italic;\n')
-
-            f.write('}\n')
-
-
-def readStruct(articleNumber, data):
     printLog('reading struct at offset {}'.format(data.tell()))
 
-    global site
-    global currentDestinationFolder
-    site = domonic.html()
-    l1 = domonic.link(_href="https://fonts.googleapis.com", _rel="preconnect")
-    l2 = domonic.link(_href="https://fonts.gstatic.com",
-                      _rel="preconnect", __crossorigin="anonymous")
-    l3 = domonic.link(_href="https://fonts.googleapis.com/css2?family=Barlow&display=swap",
-                      _rel="stylesheet")
-    # site.append(l1)
-    # site.append(l2)
-    # site.append(l3)
-
-    dbStyle = domonic.link(_href="../default.css",
-                           _rel="stylesheet")
-
-    lastYCoord = 0
+    outputPage = html.HTML(destinationFileName,
+                           fontMapper, imageProvider, depth=1)
 
     stringCount = int.from_bytes(data.read(2), 'big')
 
+    printLog('String count {}'.format(stringCount))
     while stringCount == 0:
         stringCount = int.from_bytes(data.read(2), 'big')
 
@@ -180,25 +83,8 @@ def readStruct(articleNumber, data):
 
     printLog('Reading Struct with {} strings in it'.format(stringCount))
 
-    head = site.createElement('head')
-    head.append(domonic.meta(_content='text/html; charset=utf-8'))
-    head.append(dbStyle)
-    site.append(head)
-
-    container = site.createElement('div')
-    container.style.backgroundColor = 'white'
-    container.style.width = '450px'
-    container.style.margin = 'auto'
-    container.style.position = 'relative'
-
-    site.append(container)
-    site.style.backgroundColor = '#777777'
-
-    stylesUsed = []
-
     lastStyle = None
     for i in range(0, stringCount):
-        #print('reading string {}'.format(i))
         unknown2 = int.from_bytes(data.read(2), 'big')
         printLog('String {} unknown value {}'.format(i, unknown2))
 
@@ -207,38 +93,9 @@ def readStruct(articleNumber, data):
         assets = readComplexString(data, lastStyle)
 
         for asset in assets:
-            if 'TEXT' in asset:
-                style = asset['STYLE']
+            outputPage.addAsset(xcoord, ycoord, asset)
 
-                if not style in stylesUsed:
-                    stylesUsed.append(style)
-
-                paragraph = site.createElement('div')
-                # paragraph.style.paddingLeft = '{}px'.format(xcoord)
-                #paragraph.style.fontFamily = "'Barlow', sans-serif"
-                #paragraph.style.fontFamily = "'Arial', sans-serif"
-                #paragraph.style.fontSize = '9pt'
-                paragraph.style.position = 'absolute'
-                paragraph.style.padding = '0'
-                paragraph.style.margin = '0'
-                paragraph.style.left = '{}px'.format(xcoord)
-                paragraph.style.top = '{}px'.format(ycoord)
-                paragraph.append(getTextElementFromAsset(asset))
-                container.append(paragraph)
-
-                lastStyle = style
-            if 'IMAGE' in asset:
-                container.append(getImageElementFromAsset(
-                    lastYCoord, xcoord, ycoord, asset))
-
-        #print('{} : {} : {}'.format(xcoord, ycoord, asset))
-
-        lastYCoord = ycoord
-
-    container.style.height = '{}px'.format(lastYCoord)
-
-    with open(os.path.join(currentDestinationFolder, 'index.html'), 'w') as f2:
-        f2.write(site.toString())
+    outputPage.generateHTML()
 
     printStyle('Article {} Styles Used {}'.format(articleNumber, stylesUsed))
 
@@ -368,27 +225,25 @@ def readSimpleString(data):
 
 
 def readPage(articleNumber, inputFileName, data):
-    global currentDestinationFolder
-
     titleOffset = 6
     data.seek(titleOffset)
     pageTitle = readComplexString(data, None)[0]['TEXT']
 
+    print('Page Title {}'.format(pageTitle))
     zinename = os.path.basename(inputFileName)
-    currentDestinationFolder = os.path.join(
-        zinename, '{}'.format(articleNumber))
+    destinationFileName = os.path.join(
+        zinename, '{}'.format(articleNumber), 'index.html')
     # print('folder {}'.format(folder))
-    os.makedirs(currentDestinationFolder, exist_ok=True)
 
     # print('offset {}'.format(data.tell()))
-    readStruct(articleNumber, data)
+    readStruct(destinationFileName, articleNumber, data)
 
     printLog('Finished reading article {} titled {} at offset {}'.format(
         articleNumber, pageTitle, data.tell()))
 
 
 def extractPage(index, inputFile, pageOffset, pageEnd):
-    # print('Page Offset {:02X}'.format(pageOffset))
+    print('Page Offset {:02X}'.format(pageOffset))
     file = open(inputFile, 'rb')
     file.seek(pageOffset)
 
@@ -402,15 +257,8 @@ def extractPage(index, inputFile, pageOffset, pageEnd):
     # sys.exit(0)
 
 
-def extractFile():
-   # stdscr.clear()
-
-    global inputFile
-
-    #stdscr.addstr(1, 1, 'Generating index file...')
-    generateIndexFile(inputFile)
-
-    # stdscr.refresh()
+def readResourceFork():
+    global pageDir
     pageDir = pagedirectory.PageDirectory()
     global compressionTokens
     compressionTokens = compressiontokens.CompressionTokens().get(inputFile)
@@ -418,8 +266,23 @@ def extractFile():
     imageProvider = images.ImageProvider(inputFile)
     global fontMapper
     fontMapper = font.FontMapper(inputFile)
-    generateCSS()
 
+
+def extractFile():
+
+   # stdscr.clear()
+    readResourceFork()
+
+    global inputFile
+
+    #stdscr.addstr(1, 1, 'Generating index file...')
+
+    destinationFolder = os.path.basename(inputFile)
+
+    generateIndexFile(inputFile, destinationFolder)
+
+    # stdscr.refresh()
+    global pageDir
     pages = pageDir.get(inputFile)
 
     finalPageOffset = pages[len(pages) - 1]
@@ -442,7 +305,6 @@ def extractFile():
          #       stdscr.addstr(
          #           3, 1, 'Extracting page {} of {}...'.format(i, len(pages)))
          #       stdscr.refresh()
-
             extractPage(i, inputFile, pageStart, pageEnd)
         except Exception as e:
             printError(
