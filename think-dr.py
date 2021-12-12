@@ -10,6 +10,9 @@ import xdef
 import font
 import html
 
+import kaitaistruct
+import page
+
 from curses import wrapper
 
 from io import BytesIO
@@ -61,47 +64,33 @@ def generateIndexFile(inputFile, destinationFolder):
     outputPage.generateHTML()
 
 
-def readStruct(destinationFileName, articleNumber, data):
+def pageToHTML(destinationFileName, articleNumber, p):
     global fontMapper
     global imageProvider
 
-    printLog('reading struct at offset {}'.format(data.tell()))
+    pageTitle = p.title
+
+    print('Page title {}'.format(pageTitle))
 
     outputPage = html.HTML(destinationFileName,
                            fontMapper, imageProvider, depth=1)
 
-    stringCount = int.from_bytes(data.read(2), 'big')
-
-    printLog('String count {}'.format(stringCount))
-    while stringCount == 0:
-        stringCount = int.from_bytes(data.read(2), 'big')
-
-    if stringCount > 254 or stringCount == 0:
-        stringCount = int.from_bytes(data.read(2), 'big')
-    # else:
-    #    unknown2 = int.from_bytes(data.read(2), 'big')
-
-    printLog('Reading Struct with {} strings in it'.format(stringCount))
-
     lastStyle = None
-    for i in range(0, stringCount):
-        unknown2 = int.from_bytes(data.read(2), 'big')
-        printLog('String {} unknown value {}'.format(i, unknown2))
+    for chunkIndex in range(0, len(p.chunk)):
+        chunk = p.chunk[chunkIndex]
 
-        ycoord = int.from_bytes(data.read(2), 'big')
-        xcoord = int.from_bytes(data.read(2), 'big')
-        assets = readComplexString(data, lastStyle)
+        assets = readAssetsFromPascalString(chunk.content.text, lastStyle)
 
         for asset in assets:
-            outputPage.addAsset(xcoord, ycoord, asset)
+            outputPage.addAsset(chunk.xcoord, chunk.ycoord, asset)
 
     outputPage.generateHTML()
 
-    printStyle('Article {} Styles Used {}'.format(articleNumber, stylesUsed))
+    #printStyle('Article {} Styles Used {}'.format(articleNumber, stylesUsed))
 
 
-def readComplexString(fin, lastStyle):
-    #print('Reading complex string at offset 0x{:02X}'.format(fin.tell()))
+def readAssetsFromPascalString(pascalString, lastStyle):
+    # print('Reading complex string at offset 0x{:02X}'.format(fin.tell()))
 
     hadImage = False
 
@@ -109,12 +98,12 @@ def readComplexString(fin, lastStyle):
 
     global compressionTokens
 
-    byteLen = int.from_bytes(fin.read(2), 'big')
+    byteLen = len(pascalString)
 
     if byteLen == 0:
         return ''
 
-    buffer = fin.read(byteLen)
+    buffer = bytearray(pascalString, 'mac_roman')
 
     f = BytesIO(buffer)
 
@@ -145,7 +134,7 @@ def readComplexString(fin, lastStyle):
             tokenId = int.from_bytes(f.read(1), 'big')
             bytesRead += 1
 
-            #print('{} {}'.format(bytearr, tokenId))
+            # print('{} {}'.format(bytearr, tokenId))
 
             if nextTokenModifier == b'\xf0':  # Image
                 # Store whatever we have so far as a string
@@ -195,10 +184,6 @@ def readComplexString(fin, lastStyle):
             xOffsetInCharacters += 1
             nextByteIsLiteral = False
 
-    # Strings are padded
-    if byteLen % 2 is not 0:
-        fin.read(1)
-
     if len(bytearr) > 0:
         output.append({'TEXT': bytearr.decode('mac_roman'),
                        'STYLE': currentStyle})
@@ -225,21 +210,22 @@ def readSimpleString(data):
 
 
 def readPage(articleNumber, inputFileName, data):
-    titleOffset = 6
-    data.seek(titleOffset)
-    pageTitle = readComplexString(data, None)[0]['TEXT']
+    bytesIO = kaitaistruct.BytesIO(data)
 
-    print('Page Title {}'.format(pageTitle))
+    print('Reading page from article number {}'.format(articleNumber))
+
+    p = page.Page(kaitaistruct.KaitaiStream(bytesIO))
+
     zinename = os.path.basename(inputFileName)
     destinationFileName = os.path.join(
         zinename, '{}'.format(articleNumber), 'index.html')
     # print('folder {}'.format(folder))
 
     # print('offset {}'.format(data.tell()))
-    readStruct(destinationFileName, articleNumber, data)
+    pageToHTML(destinationFileName, articleNumber, p)
 
-    printLog('Finished reading article {} titled {} at offset {}'.format(
-        articleNumber, pageTitle, data.tell()))
+    # printLog('Finished reading article {} titled {} at offset {}'.format(
+    #    articleNumber, pageTitle, bytesIO.tell()))
 
 
 def extractPage(index, inputFile, pageOffset, pageEnd):
@@ -251,7 +237,7 @@ def extractPage(index, inputFile, pageOffset, pageEnd):
 
     file.close()
 
-    readPage(index, inputFile, BytesIO(data))
+    readPage(index, inputFile, data)
 
     printLog('Page contains {} bytes'.format(len(data)))
     # sys.exit(0)
@@ -275,7 +261,7 @@ def extractFile():
 
     global inputFile
 
-    #stdscr.addstr(1, 1, 'Generating index file...')
+    # stdscr.addstr(1, 1, 'Generating index file...')
 
     destinationFolder = os.path.basename(inputFile)
 
@@ -301,14 +287,14 @@ def extractFile():
         if i < len(pages) - 1:
             pageEnd = pages[i + 1]
 
-        try:
+        # try:
          #       stdscr.addstr(
          #           3, 1, 'Extracting page {} of {}...'.format(i, len(pages)))
          #       stdscr.refresh()
             extractPage(i, inputFile, pageStart, pageEnd)
-        except Exception as e:
-            printError(
-                'Catastrophic Failure to parse page {} : {}'.format(i, e))
+        # except Exception as e:
+         #   print(
+        #        'Catastrophic Failure to parse page {} : {}'.format(i, e))
 
 
 def usage():
