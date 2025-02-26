@@ -1,0 +1,6 @@
+rsrcfork
+domonic
+macresources
+pillow
+kaitaistruct
+setuptools
