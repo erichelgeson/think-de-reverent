@@ -71,7 +71,7 @@ def readAssetsFromPascalString(pascalString, lastStyle, compressionTokens):
                 token = bytes(tokenString, 'mac_roman')
                 bytearr += token
             else:
-                printError('Couldnt interpret string value {}'.format(tokenId))
+                print('Couldnt interpret string value {}'.format(tokenId))
             # Reset the token modifier
             nextTokenModifier = None
         elif b >= b'\xc1' and b <= b'\xcf':

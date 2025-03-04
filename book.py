@@ -23,7 +23,6 @@ class Book:
         return self.pages
 
     def renderPage(self, pageIndex, pathPrefix):
-        print(f'Rendering page {pageIndex}')
         pageData = self.data[self.pageOffsets[pageIndex][0]: self.pageOffsets[pageIndex][1]]
         p = page.Page(kaitaistruct.KaitaiStream(kaitaistruct.BytesIO(pageData)))
         outputPage = html.HTML(self.fontMapper, self.imageProvider, depth=1)
