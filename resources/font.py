@@ -49,6 +49,10 @@ class FontMapper:
             23: default,  # Symbol
             24: default   # Mobile
         }
+
+        if not hasattr(fontIDToNameMap, f'{id}'):
+            return default
+
         return fontIDToNameMap[id]
 
     def count(self):
