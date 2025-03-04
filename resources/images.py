@@ -7,11 +7,11 @@ from PIL import Image
 
 class ImageProvider:
 
-    def __init__(self, fileName):
-        self.fileName = fileName
+    def __init__(self, resourceBytes):
+        self.resourceBytes = resourceBytes
 
     def generateAndReturnPath(self, destinationFolder, index):
-        data = rez.getIndividualData(self.fileName, 'PICT', index)
+        data = rez.getFromByteArray(self.resourceBytes, 'PICT', index)
         if data is None:
             return None
 

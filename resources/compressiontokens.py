@@ -3,11 +3,9 @@ import rez
 
 class CompressionTokens:
 
-    def get(self, fileName):
+    def getFromByteArray(self, resourceBytes):
         tokens = []
-
-        data = rez.getIndividualData(
-            fileName, 'CpTk', 128)
+        data = rez.getFromByteArray(resourceBytes, 'CpTk', 128)
 
         if data is None:
             return tokens

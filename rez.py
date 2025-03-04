@@ -3,7 +3,7 @@ import os
 import getopt
 import shutil
 import rsrcfork
-
+import io
 import macresources
 import platform
 
@@ -39,6 +39,17 @@ def getIndividual_multiplatform(fileName, rType, index):
 
         return resources[0]
 
+def getFromByteArray(resourceBytes, rType, index):
+    wrappedBytes = io.BytesIO(resourceBytes)
+    rf = rsrcfork.ResourceFile(wrappedBytes)
+    resType = bytes(rType, 'mac_roman')
+    resources = rf[resType]
+
+    if not index in resources:
+        return None
+
+    resource = resources[index]
+    return resource.data
 
 def get(fileName, rType):
     resType = bytes(rType, 'mac_roman')
@@ -57,7 +68,7 @@ def dumpResource(resourceFilename, resourceType):
 
 
 def clearResource(resourceType):
-    if len(resourceType) is not 4:
+    if len(resourceType) != 4:
         return
     try:
         os.system('rm -r {}'.format(resourceType))

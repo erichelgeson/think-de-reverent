@@ -4,13 +4,11 @@ import os
 
 class HTML:
 
-    def __init__(self, destinationFileName, fontMapper, imageProvider, depth=0):
-        self.destinationFileName = destinationFileName
+    def __init__(self, fontMapper, imageProvider, depth=0):
         self.fontMapper = fontMapper
         self.imageProvider = imageProvider
         self.site = domonic.html()
         self.lastYCoord = 0
-        self.destinationFolder = os.path.dirname(destinationFileName)
 
         cssPath = 'default.css'
         for i in range(0, depth):
@@ -69,9 +67,10 @@ class HTML:
         width = asset['WIDTH']
         xOffsetInCharacters = asset['XOFFSETCHARS']
 
-        im = self.imageProvider.generateAndReturnPath(
-            self.destinationFolder, imageIndex)
-
+        # TODO - Reimplement
+        #im = self.imageProvider.generateAndReturnPath(self.destinationFolder, imageIndex)
+        im = None
+        
         if im is None:
             div = self.site.createElement('div')
             div.append(self.site.createTextNode('Missing image Resource!'))
@@ -95,7 +94,7 @@ class HTML:
 
         return div
 
-    def addListOfLinks(self, listOfLinks):
+    def addListOfLinks(self, prefix, listOfLinks):
         ul = domonic.ul()
         ul.style.fontFamily = "'Arial'"
 
@@ -103,7 +102,7 @@ class HTML:
             link = listOfLinks[index]
 
             li = domonic.li()
-            path = '{}/index.html'.format(link['INDEX'])
+            path = '{}/{}'.format(prefix, link['INDEX'])
             container = domonic.a(_href=path)
             text = self.site.createTextNode(link['TEXT'])
             container.append(text)
@@ -136,7 +135,8 @@ class HTML:
         if self.container:
             self.container.style.height = '{}px'.format(self.lastYCoord)
 
-        os.makedirs(os.path.dirname(self.destinationFileName), exist_ok=True)
-        print(self.destinationFileName)
-        with open(self.destinationFileName, 'w') as f2:
-            f2.write(self.site.toString())
+        #os.makedirs(os.path.dirname(self.destinationFileName), exist_ok=True)
+        #print(self.destinationFileName)
+        #with open(self.destinationFileName, 'w') as f2:
+        #    f2.write(self.site.toString())
+        return self.site.toString()

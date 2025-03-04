@@ -1,6 +1,9 @@
 rsrcfork
 domonic
 macresources
+machfs
 pillow
 kaitaistruct
 setuptools
+flask
+click

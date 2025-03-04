@@ -14,3 +14,10 @@ class PageDirectory:
         pageDirectory = struct.unpack(
             '>' + 'I'*(len(data) >> 2), data)
         return pageDirectory
+
+    def getFromByteArray(self, resourceBytes):
+        data = rez.getFromByteArray(resourceBytes, 'PgDr', 128)
+        pageDirectory = struct.unpack(
+            '>' + 'I'*(len(data) >> 2), data)
+
+        return list(zip(pageDirectory[:-1], pageDirectory[1:]))

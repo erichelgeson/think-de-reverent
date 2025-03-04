@@ -18,9 +18,8 @@ from io import BytesIO
 
 class FontMapper:
 
-    def __init__(self, fileName):
-        self.fileName = fileName
-        self.__load()
+    def __init__(self, resourceBytes):
+        self.__load(resourceBytes)
 
     def get(self, id):
         return self.__fontInfos[id]
@@ -55,10 +54,10 @@ class FontMapper:
     def count(self):
         return len(self.__fontInfos)
 
-    def __load(self):
+    def __load(self, resourceBytes):
         self.__fontInfos = []
 
-        data = rez.getIndividualData(self.fileName, 'FInf', 128)
+        data = rez.getFromByteArray(resourceBytes, 'FInf', 128)
 
         f = BytesIO(data)
         while f.tell() < len(data):

@@ -1,0 +1,1 @@
+python serve.py --iso=$1

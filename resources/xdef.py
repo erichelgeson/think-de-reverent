@@ -11,11 +11,11 @@ from io import BytesIO
 
 class XDef:
 
-    def get(self, fileName):
+    def get(self, resourceBytes):
         pages = {}
 
         for id in range(128, 255):
-            data = rez.getIndividualData(fileName, 'xdef', id)
+            data = rez.getFromByteArray(resourceBytes, 'xdef', id)
             if data is None:
                 break
 
