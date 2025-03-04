@@ -30,12 +30,10 @@ def web(iso: str):
                 for index, segment in enumerate(pathSegments):
                     if len(segment) > 0 and not segment.isspace():
                         volume = volume[segment]
-                        print(f'segment "{segment}"')
                         if hasattr(volume, 'data'):
                             # End of path is a file, show the index
                             if index + 1 == len(pathSegments):
                                 b = book.Book(volume)
-                                print(f'Path segments {pathSegments}')
                                 return b.renderIndex(request.path)
                             else:
                                 # Path extends into file, show the page

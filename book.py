@@ -50,7 +50,4 @@ class Book:
             listOfLinks.append(link)
 
         outputPage.addListOfLinks(pathPrefix, listOfLinks)
-
-        # TODO - fix this (inline CSS)
-        #outputPage.generateCSS()
         return outputPage.generateHTML()

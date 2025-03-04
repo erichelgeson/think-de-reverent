@@ -3,48 +3,39 @@ import os
 import shutil
 import command
 from PIL import Image
+from io import BytesIO
 
+import base64
 
 class ImageProvider:
 
     def __init__(self, resourceBytes):
         self.resourceBytes = resourceBytes
 
-    def generateAndReturnPath(self, destinationFolder, index):
+    def getImageData(self, index):
         data = rez.getFromByteArray(self.resourceBytes, 'PICT', index)
         if data is None:
             return None
 
-        shutil.rmtree('tmp', ignore_errors=True)
-        os.makedirs('tmp', exist_ok=True)
+        imageData = command.Command('deark -tostdout -noinfo -fromstdin').run(data)
+        bytes_obj = bytes(imageData)
 
-        with open(os.path.join('tmp', 'temp_pict.PICT'), 'w+b') as f:
-            f.write(data)
+        # Encode the bytes object to Base64
+        encoded_bytes = base64.b64encode(bytes_obj)
 
-        command.Command(
-            'deark {} -od {}'.format(os.path.join('tmp', 'temp_pict.PICT'), 'tmp')).run()
-        #print(os.listdir(os.path.join('.', 'tmp')))
+        # Convert the encoded bytes to a string
+        encoded_str = encoded_bytes.decode('utf-8')
 
         try:
-            numberOfStrips = len([name for name in os.listdir(os.path.join('.', 'tmp')) if os.path.isfile(os.path.join('.', 'tmp',
-                                                                                                                       name)) and name.startswith('output.')])
-            #print('number of strips {}'.format(numberOfStrips))
-            if numberOfStrips > 1:
-                os.system(
-                    'convert -append tmp/*.png tmp/{}.png'.format(index))
-            else:
-                os.system('mv tmp/output.000.png tmp/{}.png'.format(index))
+            img_file = BytesIO(imageData)
+            # Open the image
+            img = Image.open(img_file)
+            # Get the dimensions
+            width, height = img.size
+            img.close()
 
-            im = Image.open("tmp/{}.png".format(index))
-            width = im.size[0]
-            height = im.size[1]
-            im.close()
+            return { 'base64': encoded_str, 'width' : width, 'height': height}
 
-            os.system('mv tmp/{}.png "{}"'.format(index,
-                                                  os.path.join(destinationFolder, '{}.png'.format(index))))
         except:
+            print(f'Failed to convert image')
             return None
-
-        shutil.rmtree('tmp', ignore_errors=True)
-
-        return {'path': '{}.png'.format(index), 'width': width, 'height': height}

@@ -10,17 +10,15 @@ class HTML:
         self.site = domonic.html()
         self.lastYCoord = 0
 
-        cssPath = 'default.css'
-        for i in range(0, depth):
-            cssPath = '../' + cssPath
-
-        dbStyle = domonic.link(_href=cssPath,
-                               _rel="stylesheet")
-
         head = self.site.createElement('head')
         head.append(domonic.meta(_content='text/html; charset=utf-8'))
-        head.append(dbStyle)
         self.site.append(head)
+
+        style = self.site.createElement('style')
+        head.append(style)
+
+        styleText = self.site.createTextNode(self.generateCSS())
+        style.append(styleText)
 
         self.container = self.site.createElement('div')
         self.container.style.backgroundColor = 'white'
@@ -32,24 +30,21 @@ class HTML:
         self.site.style.backgroundColor = '#777777'
 
     def generateCSS(self):
-        zinename = os.path.dirname(self.destinationFileName)
-        cssFilename = os.path.join(zinename, 'default.css')
-        os.makedirs(zinename, exist_ok=True)
+        s = ''
+        for id in range(0, self.fontMapper.count()):
+            style = self.fontMapper.get(id)
+            s += '.style{} {{\n'.format(id)
+            s += '\tfont-family: {};\n'.format(style['FONT'])
+            s += '\tfont-size: {};\n'.format(style['SIZE'])
 
-        with open(cssFilename, 'w') as f:
-            for id in range(0, self.fontMapper.count()):
-                style = self.fontMapper.get(id)
-                f.write('.style{} {{\n'.format(id))
-                f.write('\tfont-family: {};\n'.format(style['FONT']))
-                f.write('\tfont-size: {};\n'.format(style['SIZE']))
+            if 'BOLD' in style:
+                s += '\tfont-weight: bold;\n'
 
-                if 'BOLD' in style:
-                    f.write('\tfont-weight: bold;\n')
+            if 'ITALIC' in style:
+                s += '\tfont-style: italic;\n'
 
-                if 'ITALIC' in style:
-                    f.write('\tfont-style: italic;\n')
-
-                f.write('}\n')
+            s += '}\n'
+        return s
 
     def getTextElementFromAsset(self, asset):
         global site
@@ -68,15 +63,14 @@ class HTML:
         xOffsetInCharacters = asset['XOFFSETCHARS']
 
         # TODO - Reimplement
-        #im = self.imageProvider.generateAndReturnPath(self.destinationFolder, imageIndex)
-        im = None
-        
+        im = self.imageProvider.getImageData(imageIndex)
+
         if im is None:
             div = self.site.createElement('div')
             div.append(self.site.createTextNode('Missing image Resource!'))
             return div
 
-        imageNode = domonic.img(_src=im['path'], _width='{}'.format(width))
+        imageNode = domonic.img(_src=f'data:image/png;base64,{im['base64']}', _width='{}'.format(width))
 
         y = ycoord - im['height']
 
@@ -134,9 +128,4 @@ class HTML:
     def generateHTML(self):
         if self.container:
             self.container.style.height = '{}px'.format(self.lastYCoord)
-
-        #os.makedirs(os.path.dirname(self.destinationFileName), exist_ok=True)
-        #print(self.destinationFileName)
-        #with open(self.destinationFileName, 'w') as f2:
-        #    f2.write(self.site.toString())
         return self.site.toString()
