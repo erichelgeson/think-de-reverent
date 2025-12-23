@@ -22,8 +22,11 @@ class Book:
     def getPageTitles(self):
         return self.pages
 
-    def renderPage(self, pageIndex, pathPrefix):
-        pageData = self.data[self.pageOffsets[pageIndex][0]: self.pageOffsets[pageIndex][1]]
+    def renderPage(self, pageIndex, pathPrefix, debug=False):
+        start, end = self.pageOffsets[pageIndex]
+        if debug:
+            print(f"  Page {pageIndex}: offset {start}-{end} ({end-start} bytes), data fork size: {len(self.data)}")
+        pageData = self.data[start:end]
         p = page.Page(kaitaistruct.KaitaiStream(kaitaistruct.BytesIO(pageData)))
         outputPage = html.HTML(self.fontMapper, self.imageProvider, depth=1)
         lastStyle = None
@@ -37,8 +40,7 @@ class Book:
 
         return outputPage.generateHTML()
 
-    def renderIndex(self, pathPrefix):
-        destinationFolder = 'output'
+    def renderIndex(self, pathPrefix, static=False):
         outputPage = html.HTML(self.fontMapper, self.imageProvider)
 
         listOfLinks = []
@@ -48,5 +50,5 @@ class Book:
             link = {'INDEX': pageIndex, 'TEXT': title}
             listOfLinks.append(link)
 
-        outputPage.addListOfLinks(pathPrefix, listOfLinks)
+        outputPage.addListOfLinks(pathPrefix, listOfLinks, static=static)
         return outputPage.generateHTML()

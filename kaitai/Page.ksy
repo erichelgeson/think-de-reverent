@@ -13,7 +13,7 @@ seq:
     repeat: expr
     repeat-expr: hyperlink_list_size
   - id: title
-    type: pascal_string
+    type: title_string
   - id: chunk_count
     type: u2
   - id: chunk_count2
@@ -24,6 +24,27 @@ seq:
     repeat: expr
     repeat-expr: chunk_count == 255 ? chunk_count2 : chunk_count
 types:
+  title_string:
+    doc: |
+      Title can be in two formats:
+      - Old format: 2-byte length (high byte = 0x00) followed by text
+      - New format: 0x01 0x00 marker, 1-byte style, 1-byte length, text
+    seq:
+      - id: format_byte
+        type: u1
+      - id: length_or_zero
+        type: u1
+      - id: extended_style
+        type: u1
+        if: format_byte == 1
+      - id: extended_length
+        type: u1
+        if: format_byte == 1
+      - id: text
+        type: str
+        size: 'format_byte == 1 ? extended_length : length_or_zero'
+        encoding: ascii
+      - size: (2 - _io.pos) % 2
   pascal_string:
     seq:
       - id: length
@@ -32,7 +53,7 @@ types:
         type: str
         size: length
         # doesn't seem to support mac_roman?
-        encoding: ascii 
+        encoding: ascii
         # add padding so the size of the page is a multiple of 2
         # https://github.com/kaitai-io/kaitai_struct/issues/12#issuecomment-277757932
       - size: (2 - _io.pos) % 2

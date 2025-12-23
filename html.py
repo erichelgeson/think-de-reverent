@@ -88,7 +88,7 @@ class HTML:
 
         return div
 
-    def addListOfLinks(self, prefix, listOfLinks):
+    def addListOfLinks(self, prefix, listOfLinks, static=False):
         ul = domonic.ul()
         ul.style.fontFamily = "'Arial'"
 
@@ -96,7 +96,10 @@ class HTML:
             link = listOfLinks[index]
 
             li = domonic.li()
-            path = '{}/{}'.format(prefix, link['INDEX'])
+            if static:
+                path = '{}.html'.format(link['INDEX'])
+            else:
+                path = '{}/{}'.format(prefix, link['INDEX'])
             container = domonic.a(_href=path)
             text = self.site.createTextNode(link['TEXT'])
             container.append(text)

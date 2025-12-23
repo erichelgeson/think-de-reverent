@@ -17,7 +17,16 @@ class ImageProvider:
         if data is None:
             return None
 
-        imageData = command.Command('deark -tostdout -noinfo -fromstdin').run(data)
+        # Try deark first
+        imageData = command.Command('deark -tostdout -noinfo -nowarn -fromstdin 2>/dev/null').run(data)
+
+        # Fall back to ImageMagick if deark fails or produces no output
+        if not imageData or len(imageData) == 0:
+            imageData = command.Command('convert pict:- png:- 2>/dev/null').run(data)
+
+        if not imageData or len(imageData) == 0:
+            return None
+
         bytes_obj = bytes(imageData)
 
         # Encode the bytes object to Base64

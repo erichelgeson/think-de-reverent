@@ -100,12 +100,105 @@ Articles appear in order, offsets are indexed using PgDr (Page Directory) in the
 
 ### Page Marker
 
-`0x445200000000`
+`0x4452` ("DR")
+
+### Page Header
+
+After the marker:
+- UInt16 - hyperlink_list_size
+- UInt16 - this_page_hyperlink_index (0xFFFF if unused)
+- UInt16[hyperlink_list_size] - hyperlink indices
 
 ### Page Title
 
-- UInt16 - String Length
-- MacRoman String
+Three format variants identified:
+
+#### Format 0x00 (Simple)
+- First byte is 0x00
+- Second byte is title length
+- Title text follows
+- Inside Mac databases may have additional unlinked entries after the title
+- Additional entries: len(1) + text(len) until 0xFF terminator
+- 0xFF = terminator, chunk_count follows
+
+#### Format 0x01 (Extended)
+- 0x01 0x00 marker
+- 1-byte style
+- 1-byte title1 length
+- Title1 text
+- 1-byte title2 length
+- Title2 text
+- Inside Mac databases may have additional unlinked entries after the two titles
+- Additional entries: len(1) + text(len) until terminator
+- Terminators: 0xFF, or 0x00 0xFF, or 0x00 XX where XX followed by valid chunk header
+
+#### Format 0x02 (MacTech Multi-title)
+When second byte = 0x00:
+- 0x02 0x00 marker
+- 1-byte total_size (not used for positioning)
+- 1-byte title1 length
+- Title1 text
+- Then repeating until end marker:
+  - 0x00 XX = style marker (skip 2 bytes, continue reading titles)
+  - 0xFF 0xFF = delimiter (skip 2 bytes, continue reading titles)
+  - 0xFF 0x00 = end marker, chunk_count follows
+  - 0x00 0xFF = end marker, chunk_count follows
+  - Otherwise: 1-byte titleN length + titleN text
+- Also detects chunk_count via heuristic (00 XX where XX is small and followed by valid chunk header)
+
+Example hex for 3 titles:
+```
+02 00 40                     # format=0x02, 0x00, total_size=64
+10 "May 94 Challenge"        # len=16, title1
+00 76                        # style marker
+10 "Sep 94 Challenge"        # len=16, title2
+10 "Jul 94 Challenge"        # len=16, title3
+00 FF                        # end marker
+02 AA                        # chunk_count=682 (immediately after)
+```
+
+#### Format 0x02 (Inside Mac variant)
+When second byte != 0x00:
+- 0x02 XX marker where XX = high byte of first entry's index
+- 2 indexed entries (same structure as Format 0x03-0x1F)
+- Additional unlinked entries until terminator
+
+#### Format 0x03-0x1F (Inside Mac Index Pages)
+These formats are used by Inside Mac databases for index/table of contents pages.
+- format_byte = number of indexed entries (3-31)
+- length_or_zero = high byte of first entry's index
+
+Structure:
+1. Indexed entries (format_byte count):
+   - First entry: index_low(1) + len(1) + text(len) - uses length_or_zero as index high byte
+   - Subsequent entries: index(2) + len(1) + text(len)
+   - Index 0xFFFF = unlinked entry (appears in index list but has no page link)
+
+2. Additional unlinked entries (no index prefix):
+   - len(1) + text(len) until terminator
+
+3. Terminators:
+   - 0xFF = explicit end marker
+   - 0x00 0xFF = end marker
+   - 0x00 XX where XX is small and followed by valid chunk header (heuristic)
+
+4. chunk_count follows terminator
+
+Example hex for format 0x05 (5 entries):
+```
+05 00 02 09 "ADBReInit"      # entry0: index=2, len=9
+00 01 05 "ADBOp"             # entry1: index=1, len=5
+00 04 09 "GetIndADB"         # entry2: index=4, len=9
+00 05 0a "GetADBInfo"        # entry3: index=5, len=10
+00 06 0a "SetADBInfo"        # entry4: index=6, len=10
+07 "<token>-ADBs"            # unlinked entry: len=7
+12 "iDev = <token>..."       # unlinked entry: len=18
+00 07                        # chunk_count=7
+```
+
+### Chunk Count
+
+- UInt16 - chunk_count (if 0xFF, read another UInt16 for actual count)
 
 
 ### String
