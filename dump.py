@@ -33,39 +33,51 @@ def sanitize_filename(name):
 
 
 def walk_volume(node, path=""):
-    """Recursively walk an HFS volume, yielding (path, file) for each file."""
+    """Recursively walk an HFS volume, yielding (path, name, file) for each file.
+
+    Note: HFS filenames can contain '/' characters, so we yield the actual
+    filename separately rather than using os.path.basename on the path.
+    """
     for name, item in node.items():
         if name.isspace():
             continue
-        item_path = os.path.join(path, name) if path else name
+        # Use ':' as path separator to avoid confusion with '/' in HFS names
+        item_path = f"{path}:{name}" if path else name
         if hasattr(item, 'data'):
-            # It's a file
-            yield (item_path, item)
+            # It's a file - yield path, actual HFS name, and file object
+            yield (item_path, name, item)
         else:
             # It's a folder
             yield from walk_volume(item, item_path)
 
 
 def find_databases(volume):
-    """Find all THINK Reference databases in a volume, yielding (path, file, book)."""
-    for file_path, file_obj in walk_volume(volume):
+    """Find all THINK Reference databases in a volume, yielding (path, name, file, book)."""
+    for file_path, db_name, file_obj in walk_volume(volume):
         try:
-            db_name = os.path.basename(file_path)
             b = book.Book(file_obj, name=db_name)
-            yield (file_path, file_obj, b)
+            yield (file_path, db_name, file_obj, b)
         except Exception:
             # Not a valid THINK Reference database, skip silently
             continue
 
 
 def get_file_at_path(volume, path):
-    """Navigate to a specific path in the volume."""
-    segments = path.strip('/').split('/')
+    """Navigate to a specific path in the volume.
+
+    Path can use either '/' or ':' as separator. Since HFS filenames can contain
+    '/', it's recommended to use ':' (Mac-style) for paths with such names.
+    """
+    # Support both '/' and ':' as separators
+    if ':' in path:
+        segments = path.strip(':').split(':')
+    else:
+        segments = path.strip('/').split('/')
     node = volume
     for segment in segments:
         if segment and not segment.isspace():
             node = node[segment]
-    return node
+    return node, segment  # Return both the file and its actual name
 
 
 def generate_root_index(databases, output_dir, crossref=None):
@@ -84,6 +96,25 @@ def generate_root_index(databases, output_dir, crossref=None):
                     "page": page_idx
                 })
         crossref_json = json.dumps(crossref_data)
+
+    # Copy assets (logo and copyright image)
+    assets_dir = os.path.join(os.path.dirname(__file__), 'viewer_picts')
+    if os.path.exists(assets_dir):
+        import shutil
+        import subprocess
+
+        # Generate animated GIF if it doesn't exist
+        gif_path = os.path.join(assets_dir, 'think_ref_animated.gif')
+        animate_script = os.path.join(os.path.dirname(__file__), 'animate.sh')
+        if not os.path.exists(gif_path) and os.path.exists(animate_script):
+            print("Generating animated logo...")
+            subprocess.run(['bash', animate_script], cwd=os.path.dirname(__file__))
+
+        for asset in ['think_ref_animated.gif', 'pict_2.png']:
+            src = os.path.join(assets_dir, asset)
+            dst = os.path.join(output_dir, asset)
+            if os.path.exists(src):
+                shutil.copy(src, dst)
 
     html = '''<!DOCTYPE html>
 <html>
@@ -107,8 +138,28 @@ h1 {
     margin-top: 0;
     color: #333;
 }
-.search-box {
+.search-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 15px;
     margin-bottom: 20px;
+}
+.logo-link {
+    flex-shrink: 0;
+    cursor: pointer;
+}
+.logo-link img {
+    display: block;
+    width: 48px;
+    height: 65px;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+}
+.logo-link:hover img {
+    border-color: #0066cc;
+}
+.search-box {
+    flex-grow: 1;
     position: relative;
 }
 .search-box input {
@@ -204,21 +255,118 @@ ul.directory a:hover {
     font-size: 14px;
     text-align: center;
 }
+.about {
+    margin: 20px 0;
+    padding: 15px 20px;
+    background-color: #f8f9fa;
+    border-radius: 6px;
+    color: #444;
+    line-height: 1.6;
+}
+.about p {
+    margin: 0 0 10px 0;
+}
+.about p:last-child {
+    margin-bottom: 0;
+}
+h2:first-of-type {
+    margin-top: 20px;
+    border-top: none;
+    padding-top: 0;
+}
+/* Modal styles */
+.modal {
+    display: none;
+    position: fixed;
+    z-index: 1000;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    background-color: rgba(0,0,0,0.7);
+}
+.modal.visible {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.modal-content {
+    background: white;
+    padding: 20px;
+    border-radius: 8px;
+    max-width: 90%;
+    max-height: 90%;
+    position: relative;
+}
+.modal-content img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+}
+.modal-close {
+    position: absolute;
+    top: -10px;
+    right: -10px;
+    width: 30px;
+    height: 30px;
+    background: #333;
+    color: white;
+    border: none;
+    border-radius: 50%;
+    cursor: pointer;
+    font-size: 18px;
+    line-height: 30px;
+    text-align: center;
+}
+.modal-close:hover {
+    background: #000;
+}
 </style>
 </head>
 <body>
 <div class="container">
 <h1>THINK Reference Databases</h1>
 
-<div class="search-box">
-    <input type="text" id="search-input" placeholder="Search for functions, types, managers, traps..." autocomplete="off">
-    <div class="search-results" id="search-results"></div>
+<div class="search-row">
+    <a class="logo-link" id="logo-link" title="About THINK Reference">
+        <img src="think_ref_animated.gif" alt="THINK Reference">
+    </a>
+    <div class="search-box">
+        <input type="text" id="search-input" placeholder="Search for functions, types, managers, traps..." autocomplete="off">
+        <div class="search-results" id="search-results"></div>
+    </div>
 </div>
 
-<h2>Databases</h2>
-<ul class="directory">
+<div class="about">
+    <p>This is a web-based viewer for <strong>THINK Reference</strong> databases from classic Macintosh.
+    THINK Reference was a hyperlinked documentation system published by Symantec in the early 1990s,
+    providing developers with searchable access to Inside Macintosh, MacTech Magazine archives,
+    and Apple's develop journal.</p>
+    <p>Use the search box above to find functions, data types, traps, and managers across all databases.
+    Or browse the databases below.</p>
+</div>
+
+<!-- Copyright Modal -->
+<div class="modal" id="copyright-modal">
+    <div class="modal-content">
+        <button class="modal-close" id="modal-close">&times;</button>
+        <img src="pict_2.png" alt="THINK Reference Copyright">
+    </div>
+</div>
+
 '''
-    for db_name, page_count in sorted(databases):
+
+    # Group databases: Inside Mac first, then others
+    inside_mac = [(name, count) for name, count in databases if name.startswith('Inside Mac')]
+    other_dbs = [(name, count) for name, count in databases if not name.startswith('Inside Mac')]
+
+    html += '<h2>Inside Macintosh</h2>\n<ul class="directory">\n'
+    for db_name, page_count in sorted(inside_mac):
+        html += f'<li><a href="{db_name}/index.html">{db_name}</a><span class="page-count">({page_count} pages)</span></li>\n'
+    html += '</ul>\n'
+
+    html += '<h2>Other Databases</h2>\n<ul class="directory">\n'
+    for db_name, page_count in sorted(other_dbs):
         html += f'<li><a href="{db_name}/index.html">{db_name}</a><span class="page-count">({page_count} pages)</span></li>\n'
 
     # Calculate totals
@@ -361,6 +509,32 @@ searchInput.addEventListener('focus', () => {{
         search(searchInput.value);
     }}
 }});
+
+// Modal handling for copyright info
+const logoLink = document.getElementById('logo-link');
+const copyrightModal = document.getElementById('copyright-modal');
+const modalClose = document.getElementById('modal-close');
+
+logoLink.addEventListener('click', (e) => {{
+    e.preventDefault();
+    copyrightModal.classList.add('visible');
+}});
+
+modalClose.addEventListener('click', () => {{
+    copyrightModal.classList.remove('visible');
+}});
+
+copyrightModal.addEventListener('click', (e) => {{
+    if (e.target === copyrightModal) {{
+        copyrightModal.classList.remove('visible');
+    }}
+}});
+
+document.addEventListener('keydown', (e) => {{
+    if (e.key === 'Escape' && copyrightModal.classList.contains('visible')) {{
+        copyrightModal.classList.remove('visible');
+    }}
+}});
 </script>
 </body>
 </html>'''
@@ -396,8 +570,9 @@ def generate_root_index_markdown(databases, output_dir, crossref=None):
 
 def export_database_worker(args):
     """Worker function to export a single database in a separate process."""
-    file_path, data_fork, rsrc_fork, output, debug, crossref_data, output_format = args
-    db_name = sanitize_filename(os.path.basename(file_path))
+    file_path, db_name, data_fork, rsrc_fork, output, debug, crossref_data, cross_backlinks_data, output_format = args
+    # Sanitize the actual HFS name (not extracted from path, since '/' in names breaks os.path.basename)
+    safe_db_name = sanitize_filename(db_name)
 
     # Recreate a file-like object for Book
     class FakeFile:
@@ -412,14 +587,21 @@ def export_database_worker(args):
     if crossref_data:
         crossref = CrossRefIndex.from_dict(crossref_data)
 
+    # Deserialize cross-database backlinks
+    cross_backlinks = None
+    if cross_backlinks_data:
+        cross_backlinks = CrossRefIndex.cross_backlinks_from_dict(cross_backlinks_data)
+
     try:
         b = book.Book(file_obj, name=db_name)
-        # Build backlinks for this database
+        # Build intra-database backlinks
         backlinks = build_backlinks(b)
-        result = export_database(b, file_path, output, debug=debug, crossref=crossref, backlinks=backlinks, output_format=output_format)
+        result = export_database(b, db_name, output, debug=debug, crossref=crossref,
+                                 backlinks=backlinks, cross_backlinks=cross_backlinks,
+                                 output_format=output_format)
         return (result, None)
     except Exception as e:
-        return (None, f"{file_path}: {e}")
+        return (None, f"{db_name}: {e}")
 
 
 def build_backlinks(b):
@@ -456,19 +638,19 @@ def build_backlinks(b):
     return backlinks
 
 
-def export_database(b, file_path, output, debug=False, crossref=None, backlinks=None, output_format='html'):
+def export_database(b, db_name, output, debug=False, crossref=None, backlinks=None, cross_backlinks=None, output_format='html'):
     """Export a single database to the output directory. Returns (db_name, page_count)."""
-    db_name = sanitize_filename(os.path.basename(file_path))
-    db_output_dir = os.path.join(output, db_name)
+    safe_db_name = sanitize_filename(db_name)
+    db_output_dir = os.path.join(output, safe_db_name)
     ext = '.md' if output_format == 'md' else '.html'
 
     try:
         os.makedirs(db_output_dir, exist_ok=True)
     except OSError as e:
         print(f"  Error creating directory {db_output_dir}: {e}", file=sys.stderr)
-        return (db_name, 0)
+        return (safe_db_name, 0)
 
-    print(f"Exporting: {file_path} ({len(b.pages)} pages) [{output_format}]")
+    print(f"Exporting: {db_name} ({len(b.pages)} pages) [{output_format}]")
     if debug:
         print(f"  Data fork size: {len(b.data)} bytes")
         print(f"  Page count: {len(b.pages)}, Offset entries: {len(b.pageOffsets)}")
@@ -487,12 +669,29 @@ def export_database(b, file_path, output, debug=False, crossref=None, backlinks=
     # Export each page
     for page_index in range(len(b.pages)):
         try:
-            # Get backlinks for this page
+            # Get intra-database backlinks for this page
             page_backlinks = backlinks.get(page_index, []) if backlinks else []
-            if output_format == 'md':
-                page_content = b.renderPageMarkdown(page_index, "", debug=debug, crossref=crossref, backlinks=page_backlinks)
+
+            # Get cross-database backlinks for this page and merge
+            if cross_backlinks:
+                key = (db_name, page_index)
+                cross_refs = cross_backlinks.get(key, [])
+                # Merge: cross_refs are (source_db, source_page, source_title)
+                # We need to pass both types to the renderer
+                combined_backlinks = {
+                    'internal': page_backlinks,
+                    'external': cross_refs
+                }
             else:
-                page_content = b.renderPage(page_index, "", debug=debug, static=True, crossref=crossref, backlinks=page_backlinks)
+                combined_backlinks = {
+                    'internal': page_backlinks,
+                    'external': []
+                }
+
+            if output_format == 'md':
+                page_content = b.renderPageMarkdown(page_index, "", debug=debug, crossref=crossref, backlinks=combined_backlinks)
+            else:
+                page_content = b.renderPage(page_index, "", debug=debug, static=True, crossref=crossref, backlinks=combined_backlinks)
             if page_content is None:
                 # Skip pages with empty titles (graphical index pages)
                 continue
@@ -506,7 +705,7 @@ def export_database(b, file_path, output, debug=False, crossref=None, backlinks=
                 hex_preview = page_data[:64].hex(' ')
                 print(f"    First 64 bytes: {hex_preview}", file=sys.stderr)
 
-    return (db_name, len(b.pages))
+    return (safe_db_name, len(b.pages))
 
 
 @click.command()
@@ -529,18 +728,22 @@ def dump(iso, output, output_format, list_only, db_path, debug, no_crossref, wor
     if list_only:
         # List all databases
         print("THINK Reference databases found:")
-        for file_path, file_obj, b in find_databases(volume):
+        for file_path, db_name, file_obj, b in find_databases(volume):
             print(f"  {file_path} ({len(b.pages)} pages)")
         return
 
     # Build cross-reference index
     crossref = None
-    crossref_json = None
+    cross_backlinks = None
     if not no_crossref:
         print("Building cross-database reference index...")
         crossref = CrossRefIndex()
         crossref.build_from_volume(volume)
         print(f"  Indexed {len(crossref.get_all_names())} cross-reference entries")
+
+        # Build cross-database backlinks
+        print("Building cross-database backlinks...")
+        cross_backlinks = crossref.build_cross_backlinks()
 
         # Build JSON for search functionality and write to file
         crossref_list = []
@@ -561,9 +764,10 @@ def dump(iso, output, output_format, list_only, db_path, debug, no_crossref, wor
 
     if db_path:
         # Export specific database
-        db_name = os.path.basename(db_path)
+        # Use ':' as separator for paths with '/' in names, e.g.:
+        #   "MacTech Archives:Inside Mac - DAM/Ed/PPC/Slot"
         try:
-            file_obj = get_file_at_path(volume, db_path)
+            file_obj, db_name = get_file_at_path(volume, db_path)
             b = book.Book(file_obj, name=db_name)
         except KeyError:
             print(f"Error: Path not found: {db_path}", file=sys.stderr)
@@ -574,26 +778,32 @@ def dump(iso, output, output_format, list_only, db_path, debug, no_crossref, wor
 
         os.makedirs(output, exist_ok=True)
         backlinks = build_backlinks(b)
-        db_info = export_database(b, db_path, output, debug=debug, crossref=crossref, backlinks=backlinks, output_format=output_format)
+        db_info = export_database(b, db_name, output, debug=debug, crossref=crossref,
+                                  backlinks=backlinks, cross_backlinks=cross_backlinks,
+                                  output_format=output_format)
         exported_databases.append(db_info)
     else:
         # Export all databases in parallel
         os.makedirs(output, exist_ok=True)
 
-        # Serialize crossref for worker processes
+        # Serialize crossref and cross_backlinks for worker processes
         crossref_data = crossref.to_dict() if crossref else None
+        cross_backlinks_data = crossref.cross_backlinks_to_dict(cross_backlinks) if cross_backlinks else None
 
         # Collect all database info for parallel processing
         db_work_items = []
-        for file_path, file_obj, b in find_databases(volume):
+        for file_path, db_name, file_obj, b in find_databases(volume):
             # Pass raw fork data - these are bytes and picklable
+            # Include db_name separately since file_path may contain '/' in names
             db_work_items.append((
                 file_path,
+                db_name,
                 file_obj.data,
                 file_obj.rsrc,
                 output,
                 debug,
                 crossref_data,
+                cross_backlinks_data,
                 output_format
             ))
 

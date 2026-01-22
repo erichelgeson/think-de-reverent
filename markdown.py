@@ -201,18 +201,41 @@ class Markdown:
                 self.current_line += f"[Image: PICT {image_index}]"
 
     def addBacklinks(self):
-        """Add a footer showing pages that link to this page."""
-        if not self.backlinks:
+        """Add a footer showing pages that link to this page.
+
+        Supports both old format (list of tuples) and new format (dict with
+        'internal' and 'external' keys).
+        """
+        # Handle both old and new backlinks formats
+        if isinstance(self.backlinks, dict):
+            internal = self.backlinks.get('internal', [])
+            external = self.backlinks.get('external', [])
+        else:
+            # Old format: just a list of internal backlinks
+            internal = self.backlinks or []
+            external = []
+
+        total_count = len(internal) + len(external)
+        if total_count == 0:
             return
 
         self.lines.append("")
         self.lines.append("---")
         self.lines.append("")
-        self.lines.append(f"**Referenced by ({len(self.backlinks)}):**")
+        self.lines.append(f"**Referenced by ({total_count}):**")
 
-        for page_idx, page_title in sorted(self.backlinks, key=lambda x: x[1]):
+        # Add internal backlinks (same database)
+        for page_idx, page_title in sorted(internal, key=lambda x: x[1]):
             href = f'{page_idx}.md'
             self.lines.append(f"- [{page_title}]({href})")
+
+        # Add external backlinks (cross-database)
+        from resources.crossref import sanitize_filename
+        for source_db, source_page, source_title in sorted(external, key=lambda x: (x[0], x[2])):
+            safe_db_name = sanitize_filename(source_db)
+            href = f'../{safe_db_name}/{source_page}.md'
+            # Show database name for external refs
+            self.lines.append(f"- [{source_title} ({source_db})]({href})")
 
     def generateMarkdown(self):
         """Generate final markdown output."""

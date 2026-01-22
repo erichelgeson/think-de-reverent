@@ -293,6 +293,36 @@ img {
 .backlinks-list a:hover {
     text-decoration: underline;
 }
+.trap-index {
+    column-count: 2;
+    column-gap: 30px;
+    margin: 0;
+    padding: 0;
+}
+.trap-index dt {
+    font-family: Monaco, "Courier New", monospace;
+    font-weight: bold;
+    margin-top: 12px;
+    break-inside: avoid;
+}
+.trap-index dt a {
+    color: #0066cc;
+    text-decoration: none;
+}
+.trap-index dt a:hover {
+    text-decoration: underline;
+}
+.trap-index dd {
+    margin: 2px 0 0 0;
+    color: #666;
+    font-size: 0.9em;
+    break-inside: avoid;
+}
+@media (max-width: 800px) {
+    .trap-index {
+        column-count: 1;
+    }
+}
 '''
         for id in range(0, self.fontMapper.count()):
             style = self.fontMapper.get(id)
@@ -606,8 +636,22 @@ img {
             self.currentChunk.append(self.getImageElement(asset))
 
     def addBacklinks(self):
-        """Add a footer showing pages that link to this page."""
-        if not self.backlinks:
+        """Add a footer showing pages that link to this page.
+
+        Supports both old format (list of tuples) and new format (dict with
+        'internal' and 'external' keys).
+        """
+        # Handle both old and new backlinks formats
+        if isinstance(self.backlinks, dict):
+            internal = self.backlinks.get('internal', [])
+            external = self.backlinks.get('external', [])
+        else:
+            # Old format: just a list of internal backlinks
+            internal = self.backlinks or []
+            external = []
+
+        total_count = len(internal) + len(external)
+        if total_count == 0:
             return
 
         footer = self.site.createElement('div')
@@ -615,14 +659,14 @@ img {
 
         title = self.site.createElement('div')
         title.setAttribute('class', 'backlinks-title')
-        title.append(self.site.createTextNode(f'Referenced by ({len(self.backlinks)}):'))
+        title.append(self.site.createTextNode(f'Referenced by ({total_count}):'))
         footer.append(title)
 
         ul = self.site.createElement('ul')
         ul.setAttribute('class', 'backlinks-list')
 
-        # Sort by title
-        for page_idx, page_title in sorted(self.backlinks, key=lambda x: x[1]):
+        # Add internal backlinks (same database)
+        for page_idx, page_title in sorted(internal, key=lambda x: x[1]):
             li = self.site.createElement('li')
             if self.static:
                 href = f'{page_idx}.html'
@@ -633,8 +677,62 @@ img {
             li.append(link)
             ul.append(li)
 
+        # Add external backlinks (cross-database)
+        for source_db, source_page, source_title in sorted(external, key=lambda x: (x[0], x[2])):
+            li = self.site.createElement('li')
+            if self.static:
+                # Sanitize the database name for the path
+                from resources.crossref import sanitize_filename
+                safe_db_name = sanitize_filename(source_db)
+                href = f'../{safe_db_name}/{source_page}.html'
+            else:
+                href = f'/{source_db}/{source_page}'
+            link = domonic.a(_href=href)
+            # Show database name for external refs
+            display_text = f'{source_title} ({source_db})'
+            link.append(self.site.createTextNode(display_text))
+            li.append(link)
+            ul.append(li)
+
         footer.append(ul)
         self.container.append(footer)
+
+    def startDefinitionList(self):
+        """Start a definition list for trap/function index entries."""
+        self.defList = self.site.createElement('dl')
+        self.defList.setAttribute('class', 'trap-index')
+        self.container.append(self.defList)
+
+    def endDefinitionList(self):
+        """End the current definition list."""
+        self.defList = None
+
+    def addDefinitionEntry(self, name, description, link_url=None):
+        """Add a definition entry (dt/dd pair) to the definition list.
+
+        Args:
+            name: The term name (trap/function name)
+            description: Description of the function
+            link_url: Optional URL to link the name to
+        """
+        if not hasattr(self, 'defList') or self.defList is None:
+            return
+
+        # Create dt (term) element
+        dt = self.site.createElement('dt')
+        if link_url:
+            link = domonic.a(_href=link_url)
+            link.append(self.site.createTextNode(name))
+            dt.append(link)
+        else:
+            dt.append(self.site.createTextNode(name))
+        self.defList.append(dt)
+
+        # Create dd (definition) element
+        if description:
+            dd = self.site.createElement('dd')
+            dd.append(self.site.createTextNode(description))
+            self.defList.append(dd)
 
     def generateHTML(self):
         self.endChunk()

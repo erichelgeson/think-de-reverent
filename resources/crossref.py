@@ -65,7 +65,13 @@ class CrossRefIndex:
 
         archives = vol['MacTech Archives']
 
-        # Find all databases and build page title -> location map
+        # Track which names come from page titles (these are authoritative)
+        title_names = set()
+
+        # PASS 1: Index all page titles from all databases
+        # These are the authoritative source - a page titled "SCSISelAtn" IS the
+        # documentation for SCSISelAtn
+        index_databases = []
         for db_name in archives.keys():
             try:
                 item = archives[db_name]
@@ -80,17 +86,34 @@ class CrossRefIndex:
                 # Get page titles from xdef
                 pages = xdef.XDef().get(item.rsrc)
                 for page_idx, title in pages.items():
-                    self._add_entry(title, db_name, page_idx)
+                    if title and title.strip():
+                        self._add_entry(title, db_name, page_idx)
+                        title_names.add(title.strip())
 
-                # For Index databases, also scan page content for type definitions
+                # Remember Index databases for pass 2
                 if 'Index' in db_name:
-                    self._scan_index_pages(item, db_name, pages)
+                    index_databases.append((item, db_name, pages))
 
             except Exception:
                 pass  # Skip databases that can't be parsed
 
-    def _scan_index_pages(self, item, db_name, pages):
-        """Scan Index database pages for additional cross-references like type names."""
+        # PASS 2: Scan Index database content for additional type/struct definitions
+        # Only add entries for names that DON'T already exist as page titles
+        # This avoids the problem of overview pages listing function names that
+        # have their own dedicated documentation pages elsewhere
+        for item, db_name, pages in index_databases:
+            self._scan_index_pages(item, db_name, pages, title_names)
+
+    def _scan_index_pages(self, item, db_name, pages, existing_titles):
+        """Scan Index database pages for additional cross-references like type names.
+
+        Args:
+            item: The database file object
+            db_name: Name of the database
+            pages: Dict of page_idx -> title
+            existing_titles: Set of names that already exist as page titles
+                            (we won't add duplicates for these)
+        """
         import page as page_module
         import assets
 
@@ -116,7 +139,9 @@ class CrossRefIndex:
                             if parts:
                                 display_title = parts[0].strip()
                                 if display_title and display_title != pages.get(page_idx):
-                                    self._add_entry(display_title, db_name, page_idx)
+                                    # Only add if not already a page title elsewhere
+                                    if display_title not in existing_titles:
+                                        self._add_entry(display_title, db_name, page_idx)
 
                     # Scan chunks for type definitions (bold text at start of line)
                     for chunk in pg.chunk[1:20]:  # First 20 chunks
@@ -130,9 +155,12 @@ class CrossRefIndex:
                                 # Get first word only
                                 first_word = text.split()[0] if text.split() else ''
                                 # Single word, starts with capital, not too long, alphanumeric
-                                if (first_word and len(first_word) < 20 and
+                                # Also filter out very short words (likely false positives)
+                                if (first_word and 3 <= len(first_word) < 25 and
                                     first_word[0].isupper() and first_word.isalnum()):
-                                    self._add_entry(first_word, db_name, page_idx)
+                                    # Only add if not already a page title elsewhere
+                                    if first_word not in existing_titles:
+                                        self._add_entry(first_word, db_name, page_idx)
                 except Exception:
                     pass  # Skip problematic pages
         except Exception:
@@ -271,23 +299,34 @@ class CrossRefIndex:
         if not locations:
             return None
 
-        # Prefer link in same database if available
-        for db_name, page_idx in locations:
-            if db_name == current_db:
-                if static:
+        def make_url(db_name, page_idx):
+            if static:
+                if db_name == current_db:
                     return f"{page_idx}{ext}"
-                else:
-                    return f"/{db_name}/{page_idx}"
+                safe_db_name = sanitize_filename(db_name)
+                return f"../{safe_db_name}/{page_idx}{ext}"
+            else:
+                return f"/{db_name}/{page_idx}"
 
-        # Otherwise use first available location
+        # If we're in an Index database, prefer links to non-Index databases
+        # since Index databases have overview pages, not detailed API docs
+        is_index_db = 'Index' in current_db
+
+        if is_index_db and len(locations) > 1:
+            # Prefer non-Index databases for actual API documentation
+            for db_name, page_idx in locations:
+                if 'Index' not in db_name:
+                    return make_url(db_name, page_idx)
+
+        # Prefer link in same database if available (for non-Index databases)
+        if not is_index_db:
+            for db_name, page_idx in locations:
+                if db_name == current_db:
+                    return make_url(db_name, page_idx)
+
+        # Use first available location
         db_name, page_idx = locations[0]
-        if static:
-            # For static output, use relative path to other database
-            # Sanitize db_name for filesystem compatibility
-            safe_db_name = sanitize_filename(db_name)
-            return f"../{safe_db_name}/{page_idx}{ext}"
-        else:
-            return f"/{db_name}/{page_idx}"
+        return make_url(db_name, page_idx)
 
     def has_entry(self, name):
         """Check if a name exists in the index."""
@@ -311,3 +350,127 @@ class CrossRefIndex:
     def get_databases(self):
         """Get list of indexed database names."""
         return list(self._databases.keys())
+
+    def build_cross_backlinks(self):
+        """Build cross-database backlinks by scanning all page content.
+
+        Only scans for exact page TITLES (not all crossref lookup variations).
+        This is more precise - a page titled "SCSISelAtn" will get backlinks
+        from pages that mention "SCSISelAtn", not from pages that mention
+        any term that happens to resolve to SCSISelAtn via fuzzy lookup.
+
+        Returns:
+            dict mapping (target_db, target_page) -> [(source_db, source_page, source_title), ...]
+        """
+        import page as page_module
+        import assets
+
+        # Build mapping of page titles -> (db_name, page_idx)
+        # Only use exact page titles, not all the crossref lookup variations
+        title_to_location = {}
+        for db_name, item in self._databases.items():
+            try:
+                pages = xdef.XDef().get(item.rsrc)
+                for page_idx, title in pages.items():
+                    if title and title.strip():
+                        title = title.strip()
+                        # Skip very short titles (< 4 chars) - too likely to cause false matches
+                        if len(title) >= 4:
+                            if title not in title_to_location:
+                                title_to_location[title] = []
+                            title_to_location[title].append((db_name, page_idx))
+            except Exception:
+                pass
+
+        # Sort titles by length descending (match longer names first)
+        searchable_titles = sorted(title_to_location.keys(), key=len, reverse=True)
+        print(f"  Scanning for {len(searchable_titles)} unique page titles...")
+
+        # Build backlinks dict: (target_db, target_page) -> [(source_db, source_page, source_title), ...]
+        cross_backlinks = {}
+
+        for db_name, item in self._databases.items():
+            try:
+                tokens = compressiontokens.CompressionTokens().getFromByteArray(item.rsrc)
+                pagedir = pagedirectory.PageDirectory()
+                offsets = pagedir.getFromByteArray(item.rsrc)
+                pages = xdef.XDef().get(item.rsrc)
+
+                for page_idx in pages.keys():
+                    try:
+                        source_title = pages.get(page_idx, '')
+                        if not source_title:
+                            continue  # Skip graphical index pages
+
+                        start, end = offsets[page_idx]
+                        data = item.data[start:end]
+                        pg = page_module.Page(KaitaiStream(BytesIO(data)), None, None)
+
+                        # Extract all text from the page
+                        page_text = []
+                        for chunk in pg.chunk:
+                            raw = chunk.content.raw_bytes
+                            expanded = assets.readAssetsFromPascalString(raw, None, tokens)
+                            if expanded:
+                                for asset in expanded:
+                                    if 'TEXT' in asset:
+                                        page_text.append(asset['TEXT'])
+
+                        full_text = ' '.join(page_text)
+
+                        # Find page titles that appear in this page's text
+                        for title in searchable_titles:
+                            if title in full_text:
+                                # Verify it's a word boundary match
+                                idx = full_text.find(title)
+                                while idx != -1:
+                                    before_ok = (idx == 0 or not full_text[idx-1].isalnum())
+                                    after_idx = idx + len(title)
+                                    after_ok = (after_idx >= len(full_text) or
+                                               not full_text[after_idx].isalnum())
+
+                                    if before_ok and after_ok:
+                                        # Found a valid reference - add backlinks to pages with this title
+                                        for target_db, target_page in title_to_location[title]:
+                                            # Don't add self-references
+                                            if target_db == db_name and target_page == page_idx:
+                                                continue
+
+                                            key = (target_db, target_page)
+                                            if key not in cross_backlinks:
+                                                cross_backlinks[key] = []
+
+                                            entry = (db_name, page_idx, source_title)
+                                            if entry not in cross_backlinks[key]:
+                                                cross_backlinks[key].append(entry)
+                                        break  # Only need to find the title once per page
+                                    idx = full_text.find(title, idx + 1)
+
+                    except Exception:
+                        pass  # Skip problematic pages
+            except Exception:
+                pass  # Skip databases that can't be parsed
+
+        total_backlinks = sum(len(v) for v in cross_backlinks.values())
+        print(f"  Found {total_backlinks} cross-database references to {len(cross_backlinks)} pages")
+
+        return cross_backlinks
+
+    def cross_backlinks_to_dict(self, cross_backlinks):
+        """Convert cross_backlinks to a serializable dict.
+
+        Converts tuple keys to strings for JSON/pickle serialization.
+        """
+        return {f"{db}|{page}": refs for (db, page), refs in cross_backlinks.items()}
+
+    @classmethod
+    def cross_backlinks_from_dict(cls, data):
+        """Deserialize cross_backlinks from dict.
+
+        Converts string keys back to tuples.
+        """
+        result = {}
+        for key, refs in data.items():
+            db, page = key.split('|', 1)
+            result[(db, int(page))] = [tuple(r) for r in refs]
+        return result

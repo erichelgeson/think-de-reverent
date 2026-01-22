@@ -4,6 +4,7 @@ import html
 import markdown as md_module
 import page
 import assets
+import graphical_index
 from resources import compressiontokens, pagedirectory, font, images, xdef
 
 class Book:
@@ -36,12 +37,14 @@ class Book:
         return result
 
     def renderPage(self, pageIndex, pathPrefix, debug=False, static=False, crossref=None, backlinks=None):
-        # Get the page title from xdef - pages with empty titles are special
-        # graphical index pages that can't be rendered as normal content
+        # Get the page title from xdef
         pageTitle = self.pages.get(pageIndex, '') if isinstance(self.pages, dict) else (
             self.pages[pageIndex] if pageIndex < len(self.pages) else '')
+        # Pages with empty titles (usually page 0) are graphical index pages
+        # that use a specialized format mixing text with positioning data.
         if not pageTitle:
-            return None  # Signal that this page can't be rendered
+            return self.renderGraphicalIndexPage(pageIndex, pathPrefix, debug=debug,
+                                                  static=static, crossref=crossref)
 
         start, end = self.pageOffsets[pageIndex]
         if debug:
@@ -230,6 +233,61 @@ class Book:
 
         return outputPage.generateHTML()
 
+    def renderGraphicalIndexPage(self, pageIndex, pathPrefix, debug=False, static=False, crossref=None):
+        """Render a graphical index page (like 'Traps A-Z') as HTML.
+
+        These pages have empty titles in xdef but contain function/trap lists
+        in a specialized format with positioning data.
+        """
+        start, end = self.pageOffsets[pageIndex]
+        if debug:
+            print(f"  Page {pageIndex} (graphical index): offset {start}-{end} ({end-start} bytes)")
+        pageData = self.data[start:end]
+        p = page.Page(kaitaistruct.KaitaiStream(kaitaistruct.BytesIO(pageData)))
+
+        # Parse the graphical index entries
+        entries = graphical_index.parse_graphical_index_page(p, self.compressionTokens)
+
+        if not entries:
+            return None
+
+        # Create HTML output
+        outputPage = html.HTML(self.fontMapper, self.imageProvider, depth=1,
+                               crossref=crossref, current_db=self.name, static=static)
+
+        # Use "Traps A-Z" as a reasonable title for the index page
+        page_title = "Traps A-Z"
+        if static:
+            outputPage.addStaticNav(self.name)
+            outputPage.addPageTitle(page_title)
+        else:
+            outputPage.addNav(pathPrefix, page_title)
+
+        # Render entries as a definition list
+        outputPage.startDefinitionList()
+
+        for entry in entries:
+            name = entry['name']
+            description = entry['description']
+            page_link = entry['page']
+
+            # Try to resolve unlinked entries via cross-reference
+            link_url = None
+            if page_link is not None:
+                if static:
+                    link_url = f"{page_link}.html"
+                else:
+                    link_url = f"{pathPrefix}/{page_link}"
+            elif crossref:
+                # Try cross-reference lookup for unlinked entries
+                link_url = crossref.get_link_url(name, self.name, static=static)
+
+            outputPage.addDefinitionEntry(name, description, link_url)
+
+        outputPage.endDefinitionList()
+
+        return outputPage.generateHTML()
+
     def renderIndex(self, pathPrefix, static=False):
         outputPage = html.HTML(self.fontMapper, self.imageProvider, static=static)
         if static:
@@ -267,8 +325,9 @@ class Book:
         # Get the page title from xdef
         pageTitle = self.pages.get(pageIndex, '') if isinstance(self.pages, dict) else (
             self.pages[pageIndex] if pageIndex < len(self.pages) else '')
+        # Skip graphical index pages with empty titles
         if not pageTitle:
-            return None  # Signal that this page can't be rendered
+            return None
 
         start, end = self.pageOffsets[pageIndex]
         if debug:
@@ -433,6 +492,7 @@ class Book:
         for pageIndex in range(0, len(self.pages)):
             title = self.pages.get(pageIndex, '') if isinstance(self.pages, dict) else (
                 self.pages[pageIndex] if pageIndex < len(self.pages) else '')
+            # Skip pages with empty titles (graphical index pages)
             if not title:
                 continue
             link = {'INDEX': pageIndex, 'TEXT': title}
