@@ -10,6 +10,7 @@ import sys
 import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import pict1
+import pict2png
 
 class ImageProvider:
 
@@ -70,7 +71,7 @@ class ImageProvider:
             imageData = command.Command('convert pict:- png:- 2>/dev/null').run(data)
 
         if not imageData or len(imageData) == 0:
-            # Try our custom PICT v1 renderer for vector PICTs
+            # Try our custom PICT v1 renderer for simple vector PICTs
             try:
                 img = pict1.render_pict(data)
                 if img:
@@ -82,9 +83,29 @@ class ImageProvider:
                     encoded_str = base64.b64encode(imageData).decode('utf-8')
                     return {'base64': encoded_str, 'width': width, 'height': height, 'type': 'image'}
             except Exception as e:
-                # pict1 renderer failed, fall back to text extraction
+                # pict1 renderer failed, try pict2png
                 pass
 
+        if not imageData or len(imageData) == 0:
+            # Try pict2png.py - more complete PICT v1/v2 parser
+            try:
+                fp = BytesIO(data)
+                reader = pict2png.PICTReader(fp)
+                parser = pict2png.PICTParser(reader, verbose=False)
+                img = parser.parse()
+                if img:
+                    img_buffer = BytesIO()
+                    img.save(img_buffer, format='PNG')
+                    img_buffer.seek(0)
+                    imageData = img_buffer.read()
+                    width, height = img.size
+                    encoded_str = base64.b64encode(imageData).decode('utf-8')
+                    return {'base64': encoded_str, 'width': width, 'height': height, 'type': 'image'}
+            except Exception as e:
+                # pict2png parser failed, fall back to text extraction
+                pass
+
+        if not imageData or len(imageData) == 0:
             # Last resort: extract text from vector PICT
             text_parts = self._extract_text_from_pict(data)
             if text_parts:

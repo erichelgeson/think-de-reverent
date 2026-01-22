@@ -178,15 +178,91 @@ class CrossRefIndex:
         if about_name in self._name_to_location:
             return self._name_to_location[about_name]
 
+        # Try stripping " Data" suffix: "Font Mgr Data" -> "Font Mgr"
+        if name.endswith(' Data'):
+            base_name = name[:-5]  # Remove " Data"
+
+            # Try variations of the base name
+            variations = [base_name]
+
+            # Try without trailing period: "Alias Mgr." -> "Alias Mgr"
+            if base_name.endswith('.'):
+                variations.append(base_name[:-1])
+
+            # Strip trailing suffix words to get shorter base names
+            # "International Utils Pkg" -> "International Utils"
+            # "OS Utilities" -> "OS Utilities" (keep as-is, also try "OS Utils")
+            suffix_words = [' Pkg', ' Package', ' Utilities', ' Utils']
+            for var in list(variations):
+                for suffix in suffix_words:
+                    if var.endswith(suffix):
+                        shorter = var[:-len(suffix)]
+                        if shorter and shorter not in variations:
+                            variations.append(shorter)
+
+            # Generate variations iteratively to allow combinations
+            expanded_variations = set(variations)
+
+            # Multiple passes to generate combined variations
+            for _ in range(3):
+                new_vars = set()
+                for var in expanded_variations:
+                    new_vars.add(var)
+                    # "X Mgr" -> "X Manager"
+                    if ' Mgr' in var:
+                        new_vars.add(var.replace(' Mgr', ' Manager'))
+                    # "X Manager" -> "X Mgr"
+                    if ' Manager' in var:
+                        new_vars.add(var.replace(' Manager', ' Mgr'))
+                    # "X Utils" -> "X Utilities"
+                    if ' Utils' in var:
+                        new_vars.add(var.replace(' Utils', ' Utilities'))
+                    # "X Ldr" -> "X Loader"
+                    if ' Ldr' in var:
+                        new_vars.add(var.replace(' Ldr', ' Loader'))
+                    # "X Pkg" -> "X Package"
+                    if ' Pkg' in var:
+                        new_vars.add(var.replace(' Pkg', ' Package'))
+                    # "X Driver" -> "X Drivers" (plural)
+                    if ' Driver' in var and not var.endswith('s'):
+                        new_vars.add(var + 's')
+                    # "Print X" -> "Printing X"
+                    if var.startswith('Print '):
+                        new_vars.add('Printing ' + var[6:])
+                    # "Start X" -> "Startup X"
+                    if var.startswith('Start '):
+                        new_vars.add('Startup ' + var[6:])
+                    # "Graphics Devices" -> "Graphics Devices Manager"
+                    if var == 'Graphics Devices':
+                        new_vars.add('Graphics Devices Manager')
+                    # "File Manager" -> "File Manager (High Level)" and "Low-Level File Manager"
+                    if var == 'File Manager':
+                        new_vars.add('File Manager (High Level)')
+                        new_vars.add('Low-Level File Manager')
+                    # "Event Mgr" / "Event Manager" -> "Operating System Event Manager"
+                    if var in ('Event Mgr', 'Event Manager'):
+                        new_vars.add('Operating System Event Manager')
+                expanded_variations = new_vars
+
+            # Also try adding "Package" suffix
+            for var in list(expanded_variations):
+                expanded_variations.add(var + ' Package')
+
+            # Try all variations
+            for var in expanded_variations:
+                if var in self._name_to_location:
+                    return self._name_to_location[var]
+
         return []
 
-    def get_link_url(self, name, current_db, static=False):
+    def get_link_url(self, name, current_db, static=False, ext='.html'):
         """Get a URL for linking to a name.
 
         Args:
             name: Function/API name to link to
             current_db: Name of the current database (for relative links)
-            static: If True, generate static HTML file links
+            static: If True, generate static file links
+            ext: File extension for static links (default: '.html')
 
         Returns:
             URL string, or None if name not found
@@ -199,7 +275,7 @@ class CrossRefIndex:
         for db_name, page_idx in locations:
             if db_name == current_db:
                 if static:
-                    return f"{page_idx}.html"
+                    return f"{page_idx}{ext}"
                 else:
                     return f"/{db_name}/{page_idx}"
 
@@ -209,7 +285,7 @@ class CrossRefIndex:
             # For static output, use relative path to other database
             # Sanitize db_name for filesystem compatibility
             safe_db_name = sanitize_filename(db_name)
-            return f"../{safe_db_name}/{page_idx}.html"
+            return f"../{safe_db_name}/{page_idx}{ext}"
         else:
             return f"/{db_name}/{page_idx}"
 

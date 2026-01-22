@@ -50,7 +50,7 @@ def readAssetsFromPascalString(data, lastStyle, compressionTokens):
             # Store whatever we have so far as a string
             if len(bytearr) > 0:
                 text = bytearr.decode('mac_roman').replace('\xa0', ' ')
-                text = text.rstrip('Ò"\\‹› \t')
+                text = text.rstrip('Ò"\\‹›')
                 if text:
                     output.append({'TEXT': text, 'STYLE': currentStyle})
                 bytearr = bytearray()
@@ -65,6 +65,20 @@ def readAssetsFromPascalString(data, lastStyle, compressionTokens):
         elif b >= b'\xfb' and b <= b'\xfe':
             # FB-FE = Compression token modifiers
             # Immediately followed by 2-byte token index (no 0x00 separator)
+            # But first, peek to make sure next byte isn't a style marker (0xC0-0xCF)
+            # which would indicate this isn't actually a token modifier
+            if bytesRead < byteLen:
+                saved_pos = f.tell()
+                next_byte = int.from_bytes(f.read(1), 'big')
+                f.seek(saved_pos)  # Put it back
+
+                # If next byte is a style marker, this isn't a token modifier
+                if 0xC0 <= next_byte <= 0xCF:
+                    # Treat FB-FE as spacing (like 0x80-0xD8 range)
+                    bytearr += b' '
+                    xOffsetInCharacters += 1
+                    continue
+
             tokenId = int.from_bytes(f.read(2), 'big')
             bytesRead += 2
 
@@ -101,13 +115,20 @@ def readAssetsFromPascalString(data, lastStyle, compressionTokens):
             # Also reset style to 0 (plain) since box drawing marks end of header.
             if len(bytearr) > 0:
                 text = bytearr.decode('mac_roman').replace('\xa0', ' ')
-                text = text.rstrip('Ò"\\‹› \t')
+                text = text.rstrip('Ò"\\‹›')
                 if text:
                     output.append({'TEXT': text, 'STYLE': currentStyle})
                 bytearr = bytearray()
             # Append empty text with style 0 to reset lastStyle for next chunk
             output.append({'TEXT': '', 'STYLE': 0})
             break
+        elif b == b'\xf1':
+            # 0xF1 = Drawing/separator command (horizontal rule, section divider)
+            # Followed by 3 parameter bytes (e.g., 86 00 76)
+            # Skip this command and its parameters
+            if bytesRead + 3 <= byteLen:
+                f.read(3)
+                bytesRead += 3
         elif b == b'\x00':
             # 0x00 could be: (1) token marker with 2-byte ID, or (2) null padding
             # If we land on a null don't assume there is more to read
@@ -133,7 +154,7 @@ def readAssetsFromPascalString(data, lastStyle, compressionTokens):
             # Style change: 0xC0 = style 0 (plain), 0xC1 = style 1 (bold), etc.
             if len(bytearr) > 0:
                 text = bytearr.decode('mac_roman').replace('\xa0', ' ')
-                text = text.rstrip('Ò"\\‹› \t')
+                text = text.rstrip('Ò"\\‹›')
                 if text:
                     output.append({'TEXT': text, 'STYLE': currentStyle})
             bytearr = bytearray()
@@ -178,7 +199,7 @@ def readAssetsFromPascalString(data, lastStyle, compressionTokens):
         # Replace nbsp (0xA0) with regular space for cleaner flow layout
         text = bytearr.decode('mac_roman').replace('\xa0', ' ')
         # Strip trailing separator characters (Ò, ", \, ‹, ›, etc.) that mark section headers
-        text = text.rstrip('Ò"\\‹› \t')
+        text = text.rstrip('Ò"\\‹›')
         if text:  # Only add if there's content left after stripping
             output.append({'TEXT': text, 'STYLE': currentStyle})
 

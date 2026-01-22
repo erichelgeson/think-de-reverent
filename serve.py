@@ -143,7 +143,10 @@ def web(iso: str):
                             else:
                                 # Path extends into file, show the page
                                 b = book.Book(volume)
-                                return b.renderPage(int(pathSegments[-1]), bookPath)
+                                result = b.renderPage(int(pathSegments[-1]), bookPath)
+                                if result is None:
+                                    return "This page contains graphical index data that cannot be rendered.", 404
+                                return result
 
             return render_directory_listing(volume, request.path)
 

@@ -369,9 +369,34 @@ searchInput.addEventListener('focus', () => {{
         f.write(html)
 
 
+def generate_root_index_markdown(databases, output_dir, crossref=None):
+    """Generate a root index.md listing all exported databases."""
+    md_lines = [
+        "# THINK Reference Databases",
+        "",
+        "## Databases",
+        ""
+    ]
+
+    for db_name, page_count in sorted(databases):
+        md_lines.append(f"- [{db_name}]({db_name}/index.md) ({page_count} pages)")
+
+    # Calculate totals
+    total_pages = sum(page_count for _, page_count in databases)
+    total_xrefs = len(crossref.get_all_names()) if crossref else 0
+
+    md_lines.append("")
+    md_lines.append("---")
+    md_lines.append("")
+    md_lines.append(f"**{len(databases)}** databases | **{total_pages:,}** pages | **{total_xrefs:,}** cross-references")
+
+    with open(os.path.join(output_dir, 'index.md'), 'w') as f:
+        f.write('\n'.join(md_lines))
+
+
 def export_database_worker(args):
     """Worker function to export a single database in a separate process."""
-    file_path, data_fork, rsrc_fork, output, debug, crossref_data, crossref_json = args
+    file_path, data_fork, rsrc_fork, output, debug, crossref_data, output_format = args
     db_name = sanitize_filename(os.path.basename(file_path))
 
     # Recreate a file-like object for Book
@@ -389,41 +414,90 @@ def export_database_worker(args):
 
     try:
         b = book.Book(file_obj, name=db_name)
-        result = export_database(b, file_path, output, debug=debug, crossref=crossref, crossref_json=crossref_json)
+        # Build backlinks for this database
+        backlinks = build_backlinks(b)
+        result = export_database(b, file_path, output, debug=debug, crossref=crossref, backlinks=backlinks, output_format=output_format)
         return (result, None)
     except Exception as e:
         return (None, f"{file_path}: {e}")
 
 
-def export_database(b, file_path, output, debug=False, crossref=None, crossref_json=None):
+def build_backlinks(b):
+    """Build a reverse index of all hyperlinks in a database.
+
+    Returns: dict mapping target_page_index -> [(source_page_index, source_title), ...]
+    """
+    import kaitaistruct
+    import page as page_module
+    from io import BytesIO
+
+    backlinks = {}
+
+    for source_idx in range(len(b.pages)):
+        try:
+            start, end = b.pageOffsets[source_idx]
+            pageData = b.data[start:end]
+            p = page_module.Page(kaitaistruct.KaitaiStream(BytesIO(pageData)))
+
+            source_title = b.pages[source_idx] if source_idx < len(b.pages) else f"Page {source_idx}"
+
+            # Get hyperlinks from this page
+            if hasattr(p, 'hyperlink_list'):
+                for target_idx in p.hyperlink_list:
+                    if target_idx not in backlinks:
+                        backlinks[target_idx] = []
+                    # Avoid duplicates
+                    entry = (source_idx, source_title)
+                    if entry not in backlinks[target_idx]:
+                        backlinks[target_idx].append(entry)
+        except Exception:
+            pass
+
+    return backlinks
+
+
+def export_database(b, file_path, output, debug=False, crossref=None, backlinks=None, output_format='html'):
     """Export a single database to the output directory. Returns (db_name, page_count)."""
     db_name = sanitize_filename(os.path.basename(file_path))
     db_output_dir = os.path.join(output, db_name)
+    ext = '.md' if output_format == 'md' else '.html'
+
     try:
         os.makedirs(db_output_dir, exist_ok=True)
     except OSError as e:
         print(f"  Error creating directory {db_output_dir}: {e}", file=sys.stderr)
         return (db_name, 0)
 
-    print(f"Exporting: {file_path} ({len(b.pages)} pages)")
+    print(f"Exporting: {file_path} ({len(b.pages)} pages) [{output_format}]")
     if debug:
         print(f"  Data fork size: {len(b.data)} bytes")
         print(f"  Page count: {len(b.pages)}, Offset entries: {len(b.pageOffsets)}")
 
     # Export index
     try:
-        index_html = b.renderIndex("", static=True, crossref_json=crossref_json)
-        with open(os.path.join(db_output_dir, 'index.html'), 'w') as f:
-            f.write(index_html)
+        if output_format == 'md':
+            index_content = b.renderIndexMarkdown("")
+        else:
+            index_content = b.renderIndex("", static=True)
+        with open(os.path.join(db_output_dir, f'index{ext}'), 'w') as f:
+            f.write(index_content)
     except Exception as e:
         print(f"  Error exporting index: {e}", file=sys.stderr)
 
     # Export each page
     for page_index in range(len(b.pages)):
         try:
-            page_html = b.renderPage(page_index, "", debug=debug, static=True, crossref=crossref, crossref_json=crossref_json)
-            with open(os.path.join(db_output_dir, f'{page_index}.html'), 'w') as f:
-                f.write(page_html)
+            # Get backlinks for this page
+            page_backlinks = backlinks.get(page_index, []) if backlinks else []
+            if output_format == 'md':
+                page_content = b.renderPageMarkdown(page_index, "", debug=debug, crossref=crossref, backlinks=page_backlinks)
+            else:
+                page_content = b.renderPage(page_index, "", debug=debug, static=True, crossref=crossref, backlinks=page_backlinks)
+            if page_content is None:
+                # Skip pages with empty titles (graphical index pages)
+                continue
+            with open(os.path.join(db_output_dir, f'{page_index}{ext}'), 'w') as f:
+                f.write(page_content)
         except Exception as e:
             start, end = b.pageOffsets[page_index]
             print(f"  Error exporting page {page_index} (offset {start}-{end}, {end-start} bytes): {e}", file=sys.stderr)
@@ -438,13 +512,15 @@ def export_database(b, file_path, output, debug=False, crossref=None, crossref_j
 @click.command()
 @click.argument('iso', type=click.Path(exists=True))
 @click.option('--output', '-o', default='./output', help='Output directory')
+@click.option('--format', '-f', 'output_format', type=click.Choice(['html', 'md']),
+              default='html', help='Output format (html or md)')
 @click.option('--list', '-l', 'list_only', is_flag=True, help='List all databases without exporting')
 @click.option('--database', '-d', 'db_path', help='Path to specific database to export')
 @click.option('--debug', is_flag=True, help='Show debug info for page offsets')
 @click.option('--no-crossref', is_flag=True, help='Disable cross-database linking')
 @click.option('--workers', '-w', default=8, help='Number of parallel workers for database export')
-def dump(iso, output, list_only, db_path, debug, no_crossref, workers):
-    """Dump THINK Reference databases from an ISO to static HTML files."""
+def dump(iso, output, output_format, list_only, db_path, debug, no_crossref, workers):
+    """Dump THINK Reference databases from an ISO to static HTML or Markdown files."""
     with open(iso, 'rb') as f:
         flat = f.read()
         volume = Volume()
@@ -466,18 +542,20 @@ def dump(iso, output, list_only, db_path, debug, no_crossref, workers):
         crossref.build_from_volume(volume)
         print(f"  Indexed {len(crossref.get_all_names())} cross-reference entries")
 
-        # Build JSON for search functionality
-        crossref_data = []
+        # Build JSON for search functionality and write to file
+        crossref_list = []
         for name in sorted(crossref.get_all_names()):
             locations = crossref.lookup(name)
             if locations:
                 db_name, page_idx = locations[0]
-                crossref_data.append({
+                crossref_list.append({
                     "name": name,
                     "db": sanitize_filename(db_name),
                     "page": page_idx
                 })
-        crossref_json = json.dumps(crossref_data)
+        os.makedirs(output, exist_ok=True)
+        with open(os.path.join(output, 'crossref.json'), 'w') as f:
+            json.dump(crossref_list, f)
 
     exported_databases = []
 
@@ -495,7 +573,8 @@ def dump(iso, output, list_only, db_path, debug, no_crossref, workers):
             sys.exit(1)
 
         os.makedirs(output, exist_ok=True)
-        db_info = export_database(b, db_path, output, debug=debug, crossref=crossref, crossref_json=crossref_json)
+        backlinks = build_backlinks(b)
+        db_info = export_database(b, db_path, output, debug=debug, crossref=crossref, backlinks=backlinks, output_format=output_format)
         exported_databases.append(db_info)
     else:
         # Export all databases in parallel
@@ -515,7 +594,7 @@ def dump(iso, output, list_only, db_path, debug, no_crossref, workers):
                 output,
                 debug,
                 crossref_data,
-                crossref_json
+                output_format
             ))
 
         print(f"Exporting {len(db_work_items)} databases with {workers} workers...")
@@ -531,8 +610,12 @@ def dump(iso, output, list_only, db_path, debug, no_crossref, workers):
 
     # Generate root index
     if exported_databases:
-        generate_root_index(exported_databases, output, crossref=crossref)
-        print(f"\nGenerated index.html with {len(exported_databases)} database(s)")
+        if output_format == 'md':
+            generate_root_index_markdown(exported_databases, output, crossref=crossref)
+            print(f"\nGenerated index.md with {len(exported_databases)} database(s)")
+        else:
+            generate_root_index(exported_databases, output, crossref=crossref)
+            print(f"\nGenerated index.html with {len(exported_databases)} database(s)")
 
 
 if __name__ == '__main__':

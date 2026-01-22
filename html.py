@@ -5,13 +5,13 @@ import json
 
 class HTML:
 
-    def __init__(self, fontMapper, imageProvider, depth=0, crossref=None, current_db=None, static=False, crossref_json=None):
+    def __init__(self, fontMapper, imageProvider, depth=0, crossref=None, current_db=None, static=False, backlinks=None):
         self.fontMapper = fontMapper
         self.imageProvider = imageProvider
         self.crossref = crossref  # Cross-database reference index
         self.current_db = current_db  # Current database name
         self.static = static  # Static HTML mode
-        self.crossref_json = crossref_json  # JSON data for search
+        self.backlinks = backlinks or []  # List of (page_index, title) linking to this page
         self.site = domonic.html()
         self.currentChunk = None
         self.currentChunkIsSeparator = True
@@ -51,6 +51,9 @@ body {
 }
 .chunk {
     margin-bottom: 0.5em;
+    white-space: pre-wrap;
+    tab-size: 20;
+    -moz-tab-size: 20;
 }
 .code-block {
     background-color: #f5f5f5;
@@ -263,6 +266,33 @@ img {
     display: block;
     margin: 10px 0;
 }
+.backlinks {
+    margin-top: 30px;
+    padding-top: 15px;
+    border-top: 1px solid #ddd;
+    font-size: 13px;
+    color: #666;
+}
+.backlinks-title {
+    font-weight: bold;
+    margin-bottom: 8px;
+    color: #444;
+}
+.backlinks-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+.backlinks-list a {
+    color: #0066cc;
+    text-decoration: none;
+}
+.backlinks-list a:hover {
+    text-decoration: underline;
+}
 '''
         for id in range(0, self.fontMapper.count()):
             style = self.fontMapper.get(id)
@@ -290,22 +320,46 @@ img {
 
         span = domonic.span(_class="style{}".format(styleIndex))
 
-        # Check for cross-reference link
-        # Strip whitespace for lookup but preserve original for display
-        lookup_text = text_content.strip()
-        crossref_url = None
-
-        if self.crossref and lookup_text:
-            crossref_url = self.crossref.get_link_url(lookup_text, self.current_db, self.static)
-
-        if crossref_url:
-            # Wrap text in a link
-            link = domonic.a(_href=crossref_url, _class='crossref')
-            link.append(self.site.createTextNode(text_content))
-            span.append(link)
+        # Check if text contains separators (⁄ or Ó) indicating multiple crossref targets
+        # ⁄ is Mac Roman division slash used as column separator, Ó sometimes used similarly
+        if self.crossref and ('⁄' in text_content or 'Ó' in text_content):
+            # Split on separators but keep them
+            import re
+            parts = re.split(r'([⁄Ó])', text_content)
+            for part in parts:
+                if part in ('⁄', 'Ó'):
+                    # Separator - render as tab for column layout
+                    span.append(self.site.createTextNode('\t'))
+                elif part.strip():
+                    # Potential crossref target
+                    lookup_text = part.strip()
+                    crossref_url = self.crossref.get_link_url(lookup_text, self.current_db, self.static)
+                    if crossref_url:
+                        link = domonic.a(_href=crossref_url, _class='crossref')
+                        link.append(self.site.createTextNode(part))
+                        span.append(link)
+                    else:
+                        span.append(self.site.createTextNode(part))
+                else:
+                    # Whitespace or empty - preserve it
+                    if part:
+                        span.append(self.site.createTextNode(part))
         else:
-            text = self.site.createTextNode(text_content)
-            span.append(text)
+            # Normal single-item crossref lookup
+            lookup_text = text_content.strip()
+            crossref_url = None
+
+            if self.crossref and lookup_text:
+                crossref_url = self.crossref.get_link_url(lookup_text, self.current_db, self.static)
+
+            if crossref_url:
+                # Wrap text in a link
+                link = domonic.a(_href=crossref_url, _class='crossref')
+                link.append(self.site.createTextNode(text_content))
+                span.append(link)
+            else:
+                text = self.site.createTextNode(text_content)
+                span.append(text)
 
         return span
 
@@ -455,7 +509,7 @@ img {
         for entry in entries:
             li = domonic.li()
             if entry['INDEX'] is not None:
-                # This entry links to another page
+                # This entry links to another page in this database
                 if static:
                     path = f"{entry['INDEX']}.html"
                 else:
@@ -464,8 +518,17 @@ img {
                 link.append(self.site.createTextNode(entry['TEXT']))
                 li.append(link)
             else:
-                # Unlinked entry
-                li.append(self.site.createTextNode(entry['TEXT']))
+                # Unlinked entry - try crossref lookup
+                crossref_url = None
+                if self.crossref:
+                    crossref_url = self.crossref.get_link_url(entry['TEXT'], self.current_db, self.static)
+
+                if crossref_url:
+                    link = domonic.a(_href=crossref_url, _class='crossref')
+                    link.append(self.site.createTextNode(entry['TEXT']))
+                    li.append(link)
+                else:
+                    li.append(self.site.createTextNode(entry['TEXT']))
             ul.append(li)
 
         self.container.append(ul)
@@ -542,11 +605,45 @@ img {
             self.currentChunkIsSeparator = False
             self.currentChunk.append(self.getImageElement(asset))
 
+    def addBacklinks(self):
+        """Add a footer showing pages that link to this page."""
+        if not self.backlinks:
+            return
+
+        footer = self.site.createElement('div')
+        footer.setAttribute('class', 'backlinks')
+
+        title = self.site.createElement('div')
+        title.setAttribute('class', 'backlinks-title')
+        title.append(self.site.createTextNode(f'Referenced by ({len(self.backlinks)}):'))
+        footer.append(title)
+
+        ul = self.site.createElement('ul')
+        ul.setAttribute('class', 'backlinks-list')
+
+        # Sort by title
+        for page_idx, page_title in sorted(self.backlinks, key=lambda x: x[1]):
+            li = self.site.createElement('li')
+            if self.static:
+                href = f'{page_idx}.html'
+            else:
+                href = f'/{self.current_db}/{page_idx}'
+            link = domonic.a(_href=href)
+            link.append(self.site.createTextNode(page_title))
+            li.append(link)
+            ul.append(li)
+
+        footer.append(ul)
+        self.container.append(footer)
+
     def generateHTML(self):
         self.endChunk()
 
-        # Add search JavaScript if we have crossref data
-        if self.crossref_json:
+        # Add backlinks footer
+        self.addBacklinks()
+
+        # Add search JavaScript for static mode
+        if self.static:
             script = self.site.createElement('script')
             script.append(self.site.createTextNode(self._generateSearchJS()))
             self.body.append(script)
@@ -555,40 +652,54 @@ img {
 
     def _generateSearchJS(self):
         """Generate JavaScript for the search functionality."""
-        return f'''
-const crossrefData = {self.crossref_json};
+        return '''
+let crossrefData = null;
 
 const searchInput = document.getElementById('search-input');
 const searchResults = document.getElementById('search-results');
 let selectedIndex = -1;
 let currentResults = [];
 
-function escapeHtml(text) {{
+// Load crossref data on first search
+async function loadCrossrefData() {
+    if (crossrefData !== null) return;
+    try {
+        const response = await fetch('../crossref.json');
+        crossrefData = await response.json();
+    } catch (e) {
+        crossrefData = [];
+        console.error('Failed to load crossref.json:', e);
+    }
+}
+
+function escapeHtml(text) {
     const div = document.createElement('div');
     div.textContent = text;
     return div.innerHTML;
-}}
+}
 
-function highlightMatch(text, query) {{
+function highlightMatch(text, query) {
     if (!query) return escapeHtml(text);
     const escaped = escapeHtml(text);
-    const regex = new RegExp('(' + query.replace(/[.*+?^${{}}()|[\\]\\\\]/g, '\\\\$&') + ')', 'gi');
+    const regex = new RegExp('(' + query.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&') + ')', 'gi');
     return escaped.replace(regex, '<span class="highlight">$1</span>');
-}}
+}
 
-function search(query) {{
-    if (!query || query.length < 2) {{
+async function search(query) {
+    if (!query || query.length < 2) {
         searchResults.classList.remove('visible');
         currentResults = [];
         return;
-    }}
+    }
+
+    await loadCrossrefData();
 
     const lowerQuery = query.toLowerCase();
     currentResults = crossrefData.filter(item =>
         item.name.toLowerCase().includes(lowerQuery)
     ).slice(0, 50);
 
-    currentResults.sort((a, b) => {{
+    currentResults.sort((a, b) => {
         const aLower = a.name.toLowerCase();
         const bLower = b.name.toLowerCase();
         const aExact = aLower === lowerQuery;
@@ -601,86 +712,86 @@ function search(query) {{
         if (aStarts && !bStarts) return -1;
         if (bStarts && !aStarts) return 1;
         return a.name.localeCompare(b.name);
-    }});
+    });
 
-    if (currentResults.length === 0) {{
+    if (currentResults.length === 0) {
         searchResults.innerHTML = '<div class="search-result"><span class="name">No results found</span></div>';
-    }} else {{
+    } else {
         searchResults.innerHTML = currentResults.map((item, idx) => `
-            <div class="search-result${{idx === selectedIndex ? ' selected' : ''}}" data-index="${{idx}}">
-                <div class="name">${{highlightMatch(item.name, query)}}</div>
-                <div class="location">${{escapeHtml(item.db)}}</div>
+            <div class="search-result${idx === selectedIndex ? ' selected' : ''}" data-index="${idx}">
+                <div class="name">${highlightMatch(item.name, query)}</div>
+                <div class="location">${escapeHtml(item.db)}</div>
             </div>
         `).join('');
-    }}
+    }
 
     searchResults.classList.add('visible');
     selectedIndex = -1;
-}}
+}
 
-function navigateToResult(index) {{
-    if (index >= 0 && index < currentResults.length) {{
+function navigateToResult(index) {
+    if (index >= 0 && index < currentResults.length) {
         const item = currentResults[index];
         window.location.href = '../' + encodeURIComponent(item.db) + '/' + item.page + '.html';
-    }}
-}}
+    }
+}
 
-function updateSelection() {{
+function updateSelection() {
     const items = searchResults.querySelectorAll('.search-result');
-    items.forEach((item, idx) => {{
+    items.forEach((item, idx) => {
         item.classList.toggle('selected', idx === selectedIndex);
-    }});
-    if (selectedIndex >= 0 && items[selectedIndex]) {{
-        items[selectedIndex].scrollIntoView({{ block: 'nearest' }});
-    }}
-}}
+    });
+    if (selectedIndex >= 0 && items[selectedIndex]) {
+        items[selectedIndex].scrollIntoView({ block: 'nearest' });
+    }
+}
 
-searchInput.addEventListener('input', (e) => {{
+searchInput.addEventListener('input', (e) => {
     search(e.target.value);
-}});
+});
 
-searchInput.addEventListener('keydown', (e) => {{
-    if (e.key === 'ArrowDown') {{
+searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') {
         e.preventDefault();
-        if (selectedIndex < currentResults.length - 1) {{
+        if (selectedIndex < currentResults.length - 1) {
             selectedIndex++;
             updateSelection();
-        }}
-    }} else if (e.key === 'ArrowUp') {{
+        }
+    } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        if (selectedIndex > 0) {{
+        if (selectedIndex > 0) {
             selectedIndex--;
             updateSelection();
-        }}
-    }} else if (e.key === 'Enter') {{
+        }
+    } else if (e.key === 'Enter') {
         e.preventDefault();
-        if (selectedIndex >= 0) {{
+        if (selectedIndex >= 0) {
             navigateToResult(selectedIndex);
-        }} else if (currentResults.length > 0) {{
+        } else if (currentResults.length > 0) {
             navigateToResult(0);
-        }}
-    }} else if (e.key === 'Escape') {{
+        }
+    } else if (e.key === 'Escape') {
         searchResults.classList.remove('visible');
         selectedIndex = -1;
-    }}
-}});
+    }
+});
 
-searchResults.addEventListener('click', (e) => {{
+searchResults.addEventListener('click', (e) => {
     const result = e.target.closest('.search-result');
-    if (result && result.dataset.index !== undefined) {{
+    if (result && result.dataset.index !== undefined) {
         navigateToResult(parseInt(result.dataset.index));
-    }}
-}});
+    }
+});
 
-document.addEventListener('click', (e) => {{
-    if (!e.target.closest('.search-box')) {{
+document.addEventListener('click', (e) => {
+    if (!e.target.closest('.search-box')) {
         searchResults.classList.remove('visible');
-    }}
-}});
+    }
+});
 
-searchInput.addEventListener('focus', () => {{
-    if (searchInput.value.length >= 2) {{
+searchInput.addEventListener('focus', () => {
+    if (searchInput.value.length >= 2) {
         search(searchInput.value);
-    }}
-}});
+    }
+});
 '''
