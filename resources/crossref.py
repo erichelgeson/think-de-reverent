@@ -5,6 +5,28 @@ from function/API names to their database and page locations.
 """
 
 import rsrcfork
+
+
+def sanitize_filename(name):
+    """Sanitize a filename/directory name for filesystem compatibility."""
+    replacements = {
+        '®': '',
+        '™': '',
+        '/': '-',
+        '\\': '-',
+        ':': '-',
+        '*': '',
+        '?': '',
+        '"': '',
+        '<': '',
+        '>': '',
+        '|': '',
+    }
+    for old, new in replacements.items():
+        name = name.replace(old, new)
+    return name.strip(' .')
+
+
 import io
 from resources import xdef, pagedirectory, compressiontokens
 from kaitaistruct import KaitaiStream
@@ -185,13 +207,26 @@ class CrossRefIndex:
         db_name, page_idx = locations[0]
         if static:
             # For static output, use relative path to other database
-            return f"../{db_name}/{page_idx}.html"
+            # Sanitize db_name for filesystem compatibility
+            safe_db_name = sanitize_filename(db_name)
+            return f"../{safe_db_name}/{page_idx}.html"
         else:
             return f"/{db_name}/{page_idx}"
 
     def has_entry(self, name):
         """Check if a name exists in the index."""
         return name in self._name_to_location
+
+    def to_dict(self):
+        """Serialize the index to a picklable dict."""
+        return dict(self._name_to_location)
+
+    @classmethod
+    def from_dict(cls, data):
+        """Create a CrossRefIndex from serialized data."""
+        instance = cls()
+        instance._name_to_location = data
+        return instance
 
     def get_all_names(self):
         """Get all indexed names."""

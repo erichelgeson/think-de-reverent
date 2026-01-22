@@ -3,9 +3,33 @@ import click
 import json
 import os
 import sys
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from machfs import Volume, Folder, File
 import book
 from resources.crossref import CrossRefIndex
+
+
+def sanitize_filename(name):
+    """Sanitize a filename/directory name for filesystem compatibility."""
+    # Replace problematic characters
+    replacements = {
+        '®': '',
+        '™': '',
+        '/': '-',
+        '\\': '-',
+        ':': '-',
+        '*': '',
+        '?': '',
+        '"': '',
+        '<': '',
+        '>': '',
+        '|': '',
+    }
+    for old, new in replacements.items():
+        name = name.replace(old, new)
+    # Strip leading/trailing whitespace and dots
+    name = name.strip(' .')
+    return name
 
 
 def walk_volume(node, path=""):
@@ -172,6 +196,14 @@ ul.directory a:hover {
     font-size: 14px;
     margin-left: 10px;
 }
+.stats {
+    margin-top: 30px;
+    padding-top: 20px;
+    border-top: 1px solid #ddd;
+    color: #666;
+    font-size: 14px;
+    text-align: center;
+}
 </style>
 </head>
 <body>
@@ -189,7 +221,15 @@ ul.directory a:hover {
     for db_name, page_count in sorted(databases):
         html += f'<li><a href="{db_name}/index.html">{db_name}</a><span class="page-count">({page_count} pages)</span></li>\n'
 
+    # Calculate totals
+    total_pages = sum(page_count for _, page_count in databases)
+    total_xrefs = len(crossref.get_all_names()) if crossref else 0
+
     html += f'''</ul>
+
+<div class="stats">
+    <p><strong>{len(databases)}</strong> databases &bull; <strong>{total_pages:,}</strong> pages &bull; <strong>{total_xrefs:,}</strong> cross-references</p>
+</div>
 </div>
 
 <script>
@@ -329,13 +369,43 @@ searchInput.addEventListener('focus', () => {{
         f.write(html)
 
 
+def export_database_worker(args):
+    """Worker function to export a single database in a separate process."""
+    file_path, data_fork, rsrc_fork, output, debug, crossref_data, crossref_json = args
+    db_name = sanitize_filename(os.path.basename(file_path))
+
+    # Recreate a file-like object for Book
+    class FakeFile:
+        def __init__(self, data, rsrc):
+            self.data = data
+            self.rsrc = rsrc
+
+    file_obj = FakeFile(data_fork, rsrc_fork)
+
+    # Recreate crossref index from serialized data
+    crossref = None
+    if crossref_data:
+        crossref = CrossRefIndex.from_dict(crossref_data)
+
+    try:
+        b = book.Book(file_obj, name=db_name)
+        result = export_database(b, file_path, output, debug=debug, crossref=crossref, crossref_json=crossref_json)
+        return (result, None)
+    except Exception as e:
+        return (None, f"{file_path}: {e}")
+
+
 def export_database(b, file_path, output, debug=False, crossref=None, crossref_json=None):
     """Export a single database to the output directory. Returns (db_name, page_count)."""
-    db_name = os.path.basename(file_path)
+    db_name = sanitize_filename(os.path.basename(file_path))
     db_output_dir = os.path.join(output, db_name)
-    os.makedirs(db_output_dir, exist_ok=True)
+    try:
+        os.makedirs(db_output_dir, exist_ok=True)
+    except OSError as e:
+        print(f"  Error creating directory {db_output_dir}: {e}", file=sys.stderr)
+        return (db_name, 0)
 
-    print(f"Exporting: {file_path}")
+    print(f"Exporting: {file_path} ({len(b.pages)} pages)")
     if debug:
         print(f"  Data fork size: {len(b.data)} bytes")
         print(f"  Page count: {len(b.pages)}, Offset entries: {len(b.pageOffsets)}")
@@ -355,11 +425,9 @@ def export_database(b, file_path, output, debug=False, crossref=None, crossref_j
             with open(os.path.join(db_output_dir, f'{page_index}.html'), 'w') as f:
                 f.write(page_html)
         except Exception as e:
-            # On error, print debug info for this page
             start, end = b.pageOffsets[page_index]
             print(f"  Error exporting page {page_index} (offset {start}-{end}, {end-start} bytes): {e}", file=sys.stderr)
             if debug:
-                # Hex dump first 64 bytes of the page
                 page_data = b.data[start:end]
                 hex_preview = page_data[:64].hex(' ')
                 print(f"    First 64 bytes: {hex_preview}", file=sys.stderr)
@@ -374,7 +442,8 @@ def export_database(b, file_path, output, debug=False, crossref=None, crossref_j
 @click.option('--database', '-d', 'db_path', help='Path to specific database to export')
 @click.option('--debug', is_flag=True, help='Show debug info for page offsets')
 @click.option('--no-crossref', is_flag=True, help='Disable cross-database linking')
-def dump(iso, output, list_only, db_path, debug, no_crossref):
+@click.option('--workers', '-w', default=8, help='Number of parallel workers for database export')
+def dump(iso, output, list_only, db_path, debug, no_crossref, workers):
     """Dump THINK Reference databases from an ISO to static HTML files."""
     with open(iso, 'rb') as f:
         flat = f.read()
@@ -405,7 +474,7 @@ def dump(iso, output, list_only, db_path, debug, no_crossref):
                 db_name, page_idx = locations[0]
                 crossref_data.append({
                     "name": name,
-                    "db": db_name,
+                    "db": sanitize_filename(db_name),
                     "page": page_idx
                 })
         crossref_json = json.dumps(crossref_data)
@@ -429,11 +498,36 @@ def dump(iso, output, list_only, db_path, debug, no_crossref):
         db_info = export_database(b, db_path, output, debug=debug, crossref=crossref, crossref_json=crossref_json)
         exported_databases.append(db_info)
     else:
-        # Export all databases
+        # Export all databases in parallel
         os.makedirs(output, exist_ok=True)
+
+        # Serialize crossref for worker processes
+        crossref_data = crossref.to_dict() if crossref else None
+
+        # Collect all database info for parallel processing
+        db_work_items = []
         for file_path, file_obj, b in find_databases(volume):
-            db_info = export_database(b, file_path, output, debug=debug, crossref=crossref, crossref_json=crossref_json)
-            exported_databases.append(db_info)
+            # Pass raw fork data - these are bytes and picklable
+            db_work_items.append((
+                file_path,
+                file_obj.data,
+                file_obj.rsrc,
+                output,
+                debug,
+                crossref_data,
+                crossref_json
+            ))
+
+        print(f"Exporting {len(db_work_items)} databases with {workers} workers...")
+
+        with ProcessPoolExecutor(max_workers=workers) as executor:
+            futures = [executor.submit(export_database_worker, item) for item in db_work_items]
+            for future in as_completed(futures):
+                result, error = future.result()
+                if error:
+                    print(f"  Error: {error}", file=sys.stderr)
+                elif result:
+                    exported_databases.append(result)
 
     # Generate root index
     if exported_databases:

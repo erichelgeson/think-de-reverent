@@ -50,7 +50,9 @@ def readAssetsFromPascalString(data, lastStyle, compressionTokens):
             # Store whatever we have so far as a string
             if len(bytearr) > 0:
                 text = bytearr.decode('mac_roman').replace('\xa0', ' ')
-                output.append({'TEXT': text, 'STYLE': currentStyle})
+                text = text.rstrip('Ò"\\‹› \t')
+                if text:
+                    output.append({'TEXT': text, 'STYLE': currentStyle})
                 bytearr = bytearray()
 
             imageId = int.from_bytes(f.read(2), 'big')
@@ -99,7 +101,9 @@ def readAssetsFromPascalString(data, lastStyle, compressionTokens):
             # Also reset style to 0 (plain) since box drawing marks end of header.
             if len(bytearr) > 0:
                 text = bytearr.decode('mac_roman').replace('\xa0', ' ')
-                output.append({'TEXT': text, 'STYLE': currentStyle})
+                text = text.rstrip('Ò"\\‹› \t')
+                if text:
+                    output.append({'TEXT': text, 'STYLE': currentStyle})
                 bytearr = bytearray()
             # Append empty text with style 0 to reset lastStyle for next chunk
             output.append({'TEXT': '', 'STYLE': 0})
@@ -129,7 +133,9 @@ def readAssetsFromPascalString(data, lastStyle, compressionTokens):
             # Style change: 0xC0 = style 0 (plain), 0xC1 = style 1 (bold), etc.
             if len(bytearr) > 0:
                 text = bytearr.decode('mac_roman').replace('\xa0', ' ')
-                output.append({'TEXT': text, 'STYLE': currentStyle})
+                text = text.rstrip('Ò"\\‹› \t')
+                if text:
+                    output.append({'TEXT': text, 'STYLE': currentStyle})
             bytearr = bytearray()
             currentStyle = int.from_bytes(b, 'big') - 192  # 0xC0 = 192
         elif b == b'\xff':
