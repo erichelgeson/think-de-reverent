@@ -1,14 +1,20 @@
 import domonic
 import os
+import json
 
 
 class HTML:
 
-    def __init__(self, fontMapper, imageProvider, depth=0):
+    def __init__(self, fontMapper, imageProvider, depth=0, crossref=None, current_db=None, static=False, crossref_json=None):
         self.fontMapper = fontMapper
         self.imageProvider = imageProvider
+        self.crossref = crossref  # Cross-database reference index
+        self.current_db = current_db  # Current database name
+        self.static = static  # Static HTML mode
+        self.crossref_json = crossref_json  # JSON data for search
         self.site = domonic.html()
-        self.lastYCoord = 0
+        self.currentChunk = None
+        self.currentChunkIsSeparator = True
 
         head = self.site.createElement('head')
         head.append(domonic.meta(_content='text/html; charset=utf-8'))
@@ -20,22 +26,251 @@ class HTML:
         styleText = self.site.createTextNode(self.generateCSS())
         style.append(styleText)
 
-        self.container = self.site.createElement('div')
-        self.container.style.backgroundColor = 'white'
-        self.container.style.width = '450px'
-        self.container.style.margin = 'auto'
-        self.container.style.position = 'relative'
+        self.body = self.site.createElement('body')
+        self.site.append(self.body)
 
-        self.site.append(self.container)
-        self.site.style.backgroundColor = '#777777'
+        self.container = self.site.createElement('div')
+        self.container.setAttribute('class', 'container')
+        self.body.append(self.container)
 
     def generateCSS(self):
-        s = ''
+        s = '''
+body {
+    background-color: #555;
+    margin: 0;
+    padding: 20px;
+}
+.container {
+    background-color: white;
+    max-width: 800px;
+    margin: 0 auto;
+    padding: 20px 30px;
+    font-family: Arial, sans-serif;
+    font-size: 16px;
+    line-height: 1.5;
+}
+.chunk {
+    margin-bottom: 0.5em;
+}
+.code-block {
+    background-color: #f5f5f5;
+    border: 1px solid #ddd;
+    border-radius: 4px;
+    padding: 12px 15px;
+    margin: 15px 0;
+    font-family: 'Monaco', 'Menlo', 'Consolas', monospace;
+    font-size: 13px;
+    line-height: 1.5;
+    overflow-x: auto;
+}
+.code-block .chunk {
+    margin-bottom: 0.25em;
+}
+h1 {
+    margin-top: 0;
+    margin-bottom: 20px;
+    color: #333;
+    font-size: 24px;
+}
+.nav {
+    background-color: #f0f0f0;
+    padding: 10px 15px;
+    margin: -20px -30px 20px -30px;
+    border-bottom: 1px solid #ccc;
+}
+.nav a {
+    color: #0066cc;
+    text-decoration: none;
+    margin-right: 5px;
+}
+.nav a:hover {
+    text-decoration: underline;
+}
+.breadcrumb {
+    font-size: 14px;
+}
+.breadcrumb a {
+    color: #0066cc;
+}
+.breadcrumb .separator {
+    color: #666;
+    margin: 0 5px;
+}
+ul.directory {
+    list-style: none;
+    padding: 0;
+}
+ul.directory li {
+    padding: 8px 0;
+    border-bottom: 1px solid #eee;
+}
+ul.directory li:last-child {
+    border-bottom: none;
+}
+ul.directory a {
+    color: #0066cc;
+    text-decoration: none;
+    font-size: 16px;
+}
+ul.directory a:hover {
+    text-decoration: underline;
+}
+ul.index {
+    list-style: none;
+    padding: 0;
+    column-count: 2;
+    column-gap: 30px;
+}
+ul.index li {
+    padding: 4px 0;
+    break-inside: avoid;
+}
+ul.index a {
+    color: #0066cc;
+    text-decoration: none;
+}
+ul.index a:hover {
+    text-decoration: underline;
+}
+a.pagelink {
+    color: #0066cc;
+    text-decoration: none;
+}
+a.pagelink:hover {
+    text-decoration: underline;
+}
+a.crossref {
+    color: inherit;
+    text-decoration: inherit;
+}
+a.crossref:hover {
+    background-color: #e8f4ff;
+}
+.static-nav {
+    background-color: #f0f0f0;
+    padding: 10px 15px;
+    margin: -20px -30px 20px -30px;
+    border-bottom: 1px solid #ccc;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+.static-nav .nav-links {
+    font-size: 14px;
+}
+.static-nav .nav-links a {
+    color: #0066cc;
+    text-decoration: none;
+    margin-right: 15px;
+}
+.static-nav .nav-links a:hover {
+    text-decoration: underline;
+}
+.static-nav .search-link {
+    font-size: 14px;
+}
+.static-nav .search-link a {
+    color: #0066cc;
+    text-decoration: none;
+}
+.page-title {
+    font-size: 20px;
+    font-weight: bold;
+    margin-bottom: 15px;
+    color: #333;
+}
+.search-box {
+    position: relative;
+    flex-grow: 1;
+    max-width: 400px;
+    margin: 0 20px;
+}
+.search-box input {
+    width: 100%;
+    padding: 8px 12px;
+    font-size: 14px;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+    box-sizing: border-box;
+}
+.search-box input:focus {
+    outline: none;
+    border-color: #0066cc;
+}
+.search-results {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    background: white;
+    border: 1px solid #ddd;
+    border-top: none;
+    border-radius: 0 0 4px 4px;
+    max-height: 400px;
+    overflow-y: auto;
+    z-index: 100;
+    box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+    display: none;
+}
+.search-results.visible {
+    display: block;
+}
+.search-result {
+    padding: 8px 12px;
+    cursor: pointer;
+    border-bottom: 1px solid #eee;
+}
+.search-result:last-child {
+    border-bottom: none;
+}
+.search-result:hover, .search-result.selected {
+    background-color: #f0f7ff;
+}
+.search-result .name {
+    color: #0066cc;
+    font-weight: 500;
+}
+.search-result .location {
+    color: #666;
+    font-size: 11px;
+    margin-top: 2px;
+}
+.search-result .highlight {
+    background-color: #fff3cd;
+    font-weight: bold;
+}
+ul.index-entries {
+    list-style: none;
+    padding: 0;
+    margin: 0 0 20px 0;
+    background-color: #f8f8f8;
+    border: 1px solid #ddd;
+    padding: 10px 15px;
+}
+ul.index-entries li {
+    padding: 4px 0;
+}
+ul.index-entries a {
+    color: #0066cc;
+    text-decoration: none;
+}
+ul.index-entries a:hover {
+    text-decoration: underline;
+}
+img {
+    max-width: 100%;
+    height: auto;
+    display: block;
+    margin: 10px 0;
+}
+'''
         for id in range(0, self.fontMapper.count()):
             style = self.fontMapper.get(id)
             s += '.style{} {{\n'.format(id)
             s += '\tfont-family: {};\n'.format(style['FONT'])
-            s += '\tfont-size: {};\n'.format(style['SIZE'])
+            # Scale up font sizes from original Mac 72dpi to modern screens
+            scaled_size = max(14, int(style['SIZE'] * 1.4))
+            s += '\tfont-size: {}px;\n'.format(scaled_size)
 
             if 'BOLD' in style:
                 s += '\tfont-weight: bold;\n'
@@ -43,54 +278,159 @@ class HTML:
             if 'ITALIC' in style:
                 s += '\tfont-style: italic;\n'
 
+            if 'UNDERLINED' in style:
+                s += '\ttext-decoration: underline;\n'
+
             s += '}\n'
         return s
 
     def getTextElementFromAsset(self, asset):
-        global site
-        global fontMapper
-        text = self.site.createTextNode(asset['TEXT'])
+        text_content = asset['TEXT']
         styleIndex = asset['STYLE']
 
-        span = domonic.span(_class="style{}".format(styleIndex + 1))
-        span.append(text)
+        span = domonic.span(_class="style{}".format(styleIndex))
+
+        # Check for cross-reference link
+        # Strip whitespace for lookup but preserve original for display
+        lookup_text = text_content.strip()
+        crossref_url = None
+
+        if self.crossref and lookup_text:
+            crossref_url = self.crossref.get_link_url(lookup_text, self.current_db, self.static)
+
+        if crossref_url:
+            # Wrap text in a link
+            link = domonic.a(_href=crossref_url, _class='crossref')
+            link.append(self.site.createTextNode(text_content))
+            span.append(link)
+        else:
+            text = self.site.createTextNode(text_content)
+            span.append(text)
 
         return span
 
-    def getImageElementFromAsset(self, lastYCoord, xcoord, ycoord, asset):
+    def getImageElement(self, asset):
         imageIndex = asset['IMAGE']
         width = asset['WIDTH']
-        xOffsetInCharacters = asset['XOFFSETCHARS']
 
-        # TODO - Reimplement
         im = self.imageProvider.getImageData(imageIndex)
 
         if im is None:
-            div = self.site.createElement('div')
-            div.append(self.site.createTextNode('Missing image Resource!'))
-            return div
+            span = domonic.span()
+            span.append(self.site.createTextNode('[Missing image]'))
+            return span
 
-        imageNode = domonic.img(_src=f'data:image/png;base64,{im['base64']}', _width='{}'.format(width))
+        # Handle vector PICT with extracted text
+        if im.get('type') == 'vector_text':
+            pre = self.site.createElement('pre')
+            pre.setAttribute('style', 'background-color: #f5f5f5; padding: 10px; border: 1px solid #ddd; font-size: 11px; overflow-x: auto; white-space: pre-wrap;')
+            pre.append(self.site.createTextNode(im['text']))
+            return pre
 
-        y = ycoord - im['height']
+        imageNode = domonic.img(_src=f'data:image/png;base64,{im["base64"]}')
+        if width > 0:
+            imageNode.setAttribute('width', str(width))
 
-        # Nasty Hacks
-        if y < 0:
-            y = 0
-        if y < self.lastYCoord + 11:
-            y = self.lastYCoord + 11
+        return imageNode
 
-        div = self.site.createElement('div')
-        div.style.position = 'absolute'
-        div.style.left = '{}px'.format(xcoord + (9 * xOffsetInCharacters))
-        div.style.top = '{}px'.format(y)
-        div.append(imageNode)
+    def addNav(self, pathPrefix, title=None):
+        nav = self.site.createElement('div')
+        nav.setAttribute('class', 'nav')
 
-        return div
+        breadcrumb = self.site.createElement('div')
+        breadcrumb.setAttribute('class', 'breadcrumb')
+
+        segments = [s for s in pathPrefix.split('/') if s]
+
+        rootLink = domonic.a(_href='/')
+        rootLink.append(self.site.createTextNode('Root'))
+        breadcrumb.append(rootLink)
+
+        currentPath = ''
+        for i, segment in enumerate(segments):
+            sep = domonic.span(_class='separator')
+            sep.append(self.site.createTextNode('/'))
+            breadcrumb.append(sep)
+
+            currentPath += '/' + segment
+            if i < len(segments) - 1 or title is None:
+                link = domonic.a(_href=currentPath)
+                link.append(self.site.createTextNode(segment))
+                breadcrumb.append(link)
+            else:
+                span = domonic.span()
+                span.append(self.site.createTextNode(segment))
+                breadcrumb.append(span)
+
+        if title:
+            sep = domonic.span(_class='separator')
+            sep.append(self.site.createTextNode('/'))
+            breadcrumb.append(sep)
+            span = domonic.span()
+            span.append(self.site.createTextNode(title))
+            breadcrumb.append(span)
+
+        nav.append(breadcrumb)
+        self.container.append(nav)
+
+    def addTitle(self, title):
+        """Add a title heading to the page."""
+        h1 = self.site.createElement('h1')
+        h1.append(self.site.createTextNode(title))
+        self.container.append(h1)
+
+    def addStaticNav(self, db_name):
+        """Add navigation bar for static HTML pages with search box."""
+        nav = self.site.createElement('div')
+        nav.setAttribute('class', 'static-nav')
+
+        # Left side: navigation links
+        navLinks = self.site.createElement('div')
+        navLinks.setAttribute('class', 'nav-links')
+
+        # Link to all databases
+        allDbLink = domonic.a(_href='../index.html')
+        allDbLink.append(self.site.createTextNode('All Databases'))
+        navLinks.append(allDbLink)
+
+        # Link to database index
+        dbIndexLink = domonic.a(_href='index.html')
+        dbIndexLink.append(self.site.createTextNode(db_name))
+        navLinks.append(dbIndexLink)
+
+        nav.append(navLinks)
+
+        # Center: search box
+        searchBox = self.site.createElement('div')
+        searchBox.setAttribute('class', 'search-box')
+        searchInput = self.site.createElement('input')
+        searchInput.setAttribute('type', 'text')
+        searchInput.setAttribute('id', 'search-input')
+        searchInput.setAttribute('placeholder', 'Search functions, types, managers...')
+        searchInput.setAttribute('autocomplete', 'off')
+        searchBox.append(searchInput)
+        searchResults = self.site.createElement('div')
+        searchResults.setAttribute('class', 'search-results')
+        searchResults.setAttribute('id', 'search-results')
+        searchBox.append(searchResults)
+        nav.append(searchBox)
+
+        # Right side: empty for balance
+        spacer = self.site.createElement('div')
+        spacer.setAttribute('class', 'nav-links')
+        nav.append(spacer)
+
+        self.container.append(nav)
+
+    def addPageTitle(self, title):
+        """Add a page title (styled first line)."""
+        titleDiv = self.site.createElement('div')
+        titleDiv.setAttribute('class', 'page-title')
+        titleDiv.append(self.site.createTextNode(title))
+        self.container.append(titleDiv)
 
     def addListOfLinks(self, prefix, listOfLinks, static=False):
-        ul = domonic.ul()
-        ul.style.fontFamily = "'Arial'"
+        ul = domonic.ul(_class='index')
 
         for index in range(0, len(listOfLinks)):
             link = listOfLinks[index]
@@ -106,29 +446,241 @@ class HTML:
             li.append(container)
             ul.append(li)
 
-        self.site.append(ul)
+        self.container.append(ul)
+
+    def addIndexEntries(self, prefix, entries, static=False):
+        """Add index entries at the top of a page (for Inside Mac style index pages)."""
+        ul = domonic.ul(_class='index-entries')
+
+        for entry in entries:
+            li = domonic.li()
+            if entry['INDEX'] is not None:
+                # This entry links to another page
+                if static:
+                    path = f"{entry['INDEX']}.html"
+                else:
+                    path = f"{prefix}/{entry['INDEX']}"
+                link = domonic.a(_href=path)
+                link.append(self.site.createTextNode(entry['TEXT']))
+                li.append(link)
+            else:
+                # Unlinked entry
+                li.append(self.site.createTextNode(entry['TEXT']))
+            ul.append(li)
+
+        self.container.append(ul)
+
+    def startCodeBlock(self):
+        """Start a code block wrapper."""
+        if not hasattr(self, 'inCodeBlock') or not self.inCodeBlock:
+            self.codeBlock = self.site.createElement('div')
+            self.codeBlock.setAttribute('class', 'code-block')
+            self.container.append(self.codeBlock)
+            self.inCodeBlock = True
+
+    def endCodeBlock(self):
+        """End the current code block wrapper."""
+        if hasattr(self, 'inCodeBlock') and self.inCodeBlock:
+            self.inCodeBlock = False
+            self.codeBlock = None
+
+    def startChunk(self, linkTarget=None, inCodeBlock=False):
+        self.currentChunk = self.site.createElement('div')
+        self.currentChunk.setAttribute('class', 'chunk')
+        self.currentLinkTarget = linkTarget
+        self.currentChunkIsSeparator = True  # Assume separator until we see non-separator content
+        self.chunkInCodeBlock = inCodeBlock
+
+    def _isSeparatorText(self, text):
+        """Check if text contains only separator characters (Ò) and whitespace."""
+        # Ò is Mac Roman 0xF1, which decodes to Unicode 'Ò' (U+00D2)
+        # Also treat " (Mac Roman 0xD2) as separator
+        separator_chars = {'Ò', '"', ' ', '\t', '\n', '\r'}
+        return all(c in separator_chars for c in text)
+
+    def endChunk(self):
+        if self.currentChunk:
+            # Determine which container to append to
+            target_container = self.container
+            if getattr(self, 'chunkInCodeBlock', False) and getattr(self, 'codeBlock', None) is not None:
+                target_container = self.codeBlock
+
+            # If chunk contains only separator characters, replace with <hr>
+            if self.currentChunkIsSeparator and not self.currentLinkTarget:
+                hr = self.site.createElement('hr')
+                target_container.append(hr)
+            else:
+                if self.currentLinkTarget:
+                    # Wrap chunk content in an anchor tag
+                    link = domonic.a(_href=self.currentLinkTarget, _class='pagelink')
+                    # Move all children from chunk to link
+                    while self.currentChunk.childNodes:
+                        child = self.currentChunk.childNodes[0]
+                        self.currentChunk.removeChild(child)
+                        link.append(child)
+                    self.currentChunk.append(link)
+                target_container.append(self.currentChunk)
+            self.currentChunk = None
+            self.currentLinkTarget = None
+            self.currentChunkIsSeparator = True
 
     def addAsset(self, x, y, asset):
+        if self.currentChunk is None:
+            self.startChunk()
+
         if 'TEXT' in asset:
-            style = asset['STYLE']
+            # Skip empty text assets (used for style resets)
+            if not asset['TEXT']:
+                return
+            # Check if this text breaks the separator pattern
+            if not self._isSeparatorText(asset['TEXT']):
+                self.currentChunkIsSeparator = False
+            self.currentChunk.append(self.getTextElementFromAsset(asset))
 
-            paragraph = self.site.createElement('div')
-            paragraph.style.position = 'absolute'
-            paragraph.style.padding = '0'
-            paragraph.style.margin = '0'
-            paragraph.style.left = '{}px'.format(x)
-            paragraph.style.top = '{}px'.format(y)
-            paragraph.append(self.getTextElementFromAsset(asset))
-            self.container.append(paragraph)
-
-            lastStyle = style
         if 'IMAGE' in asset:
-            self.container.append(self.getImageElementFromAsset(
-                self.lastYCoord, x, y, asset))
-
-        self.lastYCoord = y
+            # Images break the separator pattern
+            self.currentChunkIsSeparator = False
+            self.currentChunk.append(self.getImageElement(asset))
 
     def generateHTML(self):
-        if self.container:
-            self.container.style.height = '{}px'.format(self.lastYCoord)
+        self.endChunk()
+
+        # Add search JavaScript if we have crossref data
+        if self.crossref_json:
+            script = self.site.createElement('script')
+            script.append(self.site.createTextNode(self._generateSearchJS()))
+            self.body.append(script)
+
         return self.site.toString()
+
+    def _generateSearchJS(self):
+        """Generate JavaScript for the search functionality."""
+        return f'''
+const crossrefData = {self.crossref_json};
+
+const searchInput = document.getElementById('search-input');
+const searchResults = document.getElementById('search-results');
+let selectedIndex = -1;
+let currentResults = [];
+
+function escapeHtml(text) {{
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+}}
+
+function highlightMatch(text, query) {{
+    if (!query) return escapeHtml(text);
+    const escaped = escapeHtml(text);
+    const regex = new RegExp('(' + query.replace(/[.*+?^${{}}()|[\\]\\\\]/g, '\\\\$&') + ')', 'gi');
+    return escaped.replace(regex, '<span class="highlight">$1</span>');
+}}
+
+function search(query) {{
+    if (!query || query.length < 2) {{
+        searchResults.classList.remove('visible');
+        currentResults = [];
+        return;
+    }}
+
+    const lowerQuery = query.toLowerCase();
+    currentResults = crossrefData.filter(item =>
+        item.name.toLowerCase().includes(lowerQuery)
+    ).slice(0, 50);
+
+    currentResults.sort((a, b) => {{
+        const aLower = a.name.toLowerCase();
+        const bLower = b.name.toLowerCase();
+        const aExact = aLower === lowerQuery;
+        const bExact = bLower === lowerQuery;
+        const aStarts = aLower.startsWith(lowerQuery);
+        const bStarts = bLower.startsWith(lowerQuery);
+
+        if (aExact && !bExact) return -1;
+        if (bExact && !aExact) return 1;
+        if (aStarts && !bStarts) return -1;
+        if (bStarts && !aStarts) return 1;
+        return a.name.localeCompare(b.name);
+    }});
+
+    if (currentResults.length === 0) {{
+        searchResults.innerHTML = '<div class="search-result"><span class="name">No results found</span></div>';
+    }} else {{
+        searchResults.innerHTML = currentResults.map((item, idx) => `
+            <div class="search-result${{idx === selectedIndex ? ' selected' : ''}}" data-index="${{idx}}">
+                <div class="name">${{highlightMatch(item.name, query)}}</div>
+                <div class="location">${{escapeHtml(item.db)}}</div>
+            </div>
+        `).join('');
+    }}
+
+    searchResults.classList.add('visible');
+    selectedIndex = -1;
+}}
+
+function navigateToResult(index) {{
+    if (index >= 0 && index < currentResults.length) {{
+        const item = currentResults[index];
+        window.location.href = '../' + encodeURIComponent(item.db) + '/' + item.page + '.html';
+    }}
+}}
+
+function updateSelection() {{
+    const items = searchResults.querySelectorAll('.search-result');
+    items.forEach((item, idx) => {{
+        item.classList.toggle('selected', idx === selectedIndex);
+    }});
+    if (selectedIndex >= 0 && items[selectedIndex]) {{
+        items[selectedIndex].scrollIntoView({{ block: 'nearest' }});
+    }}
+}}
+
+searchInput.addEventListener('input', (e) => {{
+    search(e.target.value);
+}});
+
+searchInput.addEventListener('keydown', (e) => {{
+    if (e.key === 'ArrowDown') {{
+        e.preventDefault();
+        if (selectedIndex < currentResults.length - 1) {{
+            selectedIndex++;
+            updateSelection();
+        }}
+    }} else if (e.key === 'ArrowUp') {{
+        e.preventDefault();
+        if (selectedIndex > 0) {{
+            selectedIndex--;
+            updateSelection();
+        }}
+    }} else if (e.key === 'Enter') {{
+        e.preventDefault();
+        if (selectedIndex >= 0) {{
+            navigateToResult(selectedIndex);
+        }} else if (currentResults.length > 0) {{
+            navigateToResult(0);
+        }}
+    }} else if (e.key === 'Escape') {{
+        searchResults.classList.remove('visible');
+        selectedIndex = -1;
+    }}
+}});
+
+searchResults.addEventListener('click', (e) => {{
+    const result = e.target.closest('.search-result');
+    if (result && result.dataset.index !== undefined) {{
+        navigateToResult(parseInt(result.dataset.index));
+    }}
+}});
+
+document.addEventListener('click', (e) => {{
+    if (!e.target.closest('.search-box')) {{
+        searchResults.classList.remove('visible');
+    }}
+}});
+
+searchInput.addEventListener('focus', () => {{
+    if (searchInput.value.length >= 2) {{
+        search(searchInput.value);
+    }}
+}});
+'''

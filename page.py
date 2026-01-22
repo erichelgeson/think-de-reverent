@@ -33,10 +33,28 @@ class Page(KaitaiStruct):
         if self.chunk_count == 255:
             self.chunk_count2 = self._io.read_u2be()
 
-        self.chunk = [
-            None] * ((self.chunk_count2 if self.chunk_count == 255 else self.chunk_count))
-        for i in range((self.chunk_count2 if self.chunk_count == 255 else self.chunk_count)):
-            self.chunk[i] = Page.Chunk(self._io, self, self._root)
+        actual_chunk_count = self.chunk_count2 if self.chunk_count == 255 else self.chunk_count
+
+        # Bounds check: each chunk is at least 8 bytes, validate chunk_count is reasonable
+        remaining_bytes = self._io.size() - self._io.pos()
+        max_possible_chunks = remaining_bytes // 8
+        if actual_chunk_count > max_possible_chunks:
+            # Chunk count seems wrong, likely title parsing error - try to recover
+            # by limiting to what's possible
+            actual_chunk_count = max_possible_chunks
+
+        self.chunk = [None] * actual_chunk_count
+        for i in range(actual_chunk_count):
+            # Additional safety: stop if we're near end of data
+            if self._io.pos() + 8 > self._io.size():
+                self.chunk = self.chunk[:i]  # Truncate to what we successfully read
+                break
+            try:
+                self.chunk[i] = Page.Chunk(self._io, self, self._root)
+            except Exception:
+                # Chunk parsing failed, truncate and stop
+                self.chunk = self.chunk[:i]
+                break
 
     class TitleString(KaitaiStruct):
         """Title can be in multiple formats:
@@ -84,17 +102,33 @@ class Page(KaitaiStruct):
                             unknown = self._io.read_u2be()
                             y = self._io.read_u2be()
                             x = self._io.read_u2be()
-                            if y < 50000 and x < 1000:
+                            # Mask off high bit (0x8000) which can be set for formatting
+                            if (y & 0x7fff) < 2000 and (x & 0x7fff) < 1000:
                                 self._io.seek(saved_pos - 1)
                                 break
                         self._io.seek(saved_pos)
                         if low_byte == 0:
+                            # Double zero: 00 00 - check if next byte is chunk_count
+                            if self._io.pos() + 8 <= self._io.size():
+                                peek_pos = self._io.pos()
+                                potential_count = self._io.read_u1()
+                                if potential_count > 0 and potential_count < 250:
+                                    unknown = self._io.read_u2be()
+                                    y = self._io.read_u2be()
+                                    x = self._io.read_u2be()
+                                    # Mask off high bit (0x8000) which can be set for formatting
+                                    if (y & 0x7fff) < 2000 and (x & 0x7fff) < 1000:
+                                        self._io.seek(peek_pos - 2)
+                                        break
+                                self._io.seek(peek_pos)
                             continue
-                        entry_text = (self._io.read_bytes(low_byte)).decode(u"mac_roman")
-                        self.additional_entries.append(entry_text)
+                        entry_raw = self._io.read_bytes(low_byte)
+                        entry_text = entry_raw.decode(u"mac_roman")
+                        self.additional_entries.append({'text': entry_text, 'raw_bytes': entry_raw})
                         continue
-                    entry_text = (self._io.read_bytes(next_byte)).decode(u"mac_roman")
-                    self.additional_entries.append(entry_text)
+                    entry_raw = self._io.read_bytes(next_byte)
+                    entry_text = entry_raw.decode(u"mac_roman")
+                    self.additional_entries.append({'text': entry_text, 'raw_bytes': entry_raw})
                     if len(self.additional_entries) > 100:
                         break
                 return
@@ -116,8 +150,9 @@ class Page(KaitaiStruct):
                     else:
                         entry_index = self._io.read_u2be()
                     entry_len = self._io.read_u1()
-                    entry_text = (self._io.read_bytes(entry_len)).decode(u"mac_roman")
-                    self.index_entries.append({'index': entry_index, 'text': entry_text})
+                    entry_raw = self._io.read_bytes(entry_len)
+                    entry_text = entry_raw.decode(u"mac_roman")
+                    self.index_entries.append({'index': entry_index, 'text': entry_text, 'raw_bytes': entry_raw})
 
                 # First entry is the main title
                 if self.index_entries:
@@ -148,20 +183,38 @@ class Page(KaitaiStruct):
                             unknown = self._io.read_u2be()
                             y = self._io.read_u2be()
                             x = self._io.read_u2be()
-                            if y < 50000 and x < 1000:
+                            # Mask off high bit (0x8000) which can be set for formatting
+                            if (y & 0x7fff) < 2000 and (x & 0x7fff) < 1000:
                                 # This looks like chunk_count, seek back to before the 0x00
                                 self._io.seek(saved_pos - 1)
                                 break
                         # Not chunk_count, continue (skip the 00 byte and read low_byte as entry len)
                         self._io.seek(saved_pos)
                         if low_byte == 0:
+                            # Double zero: 00 00 - check if next byte is chunk_count
+                            if self._io.pos() + 8 <= self._io.size():
+                                peek_pos = self._io.pos()
+                                potential_count = self._io.read_u1()
+                                if potential_count > 0 and potential_count < 250:
+                                    # Check if followed by valid chunk header
+                                    unknown = self._io.read_u2be()
+                                    y = self._io.read_u2be()
+                                    x = self._io.read_u2be()
+                                    # Mask off high bit (0x8000) which can be set for formatting
+                                    if (y & 0x7fff) < 2000 and (x & 0x7fff) < 1000:
+                                        # This is 00 00 chunk_count pattern
+                                        self._io.seek(peek_pos - 2)  # Back to first 00
+                                        break
+                                self._io.seek(peek_pos)
                             continue
-                        entry_text = (self._io.read_bytes(low_byte)).decode(u"mac_roman")
-                        self.additional_entries.append(entry_text)
+                        entry_raw = self._io.read_bytes(low_byte)
+                        entry_text = entry_raw.decode(u"mac_roman")
+                        self.additional_entries.append({'text': entry_text, 'raw_bytes': entry_raw})
                         continue
                     # next_byte is the entry length
-                    entry_text = (self._io.read_bytes(next_byte)).decode(u"mac_roman")
-                    self.additional_entries.append(entry_text)
+                    entry_raw = self._io.read_bytes(next_byte)
+                    entry_text = entry_raw.decode(u"mac_roman")
+                    self.additional_entries.append({'text': entry_text, 'raw_bytes': entry_raw})
 
                     # Safety limit
                     if len(self.additional_entries) > 100:
@@ -184,8 +237,9 @@ class Page(KaitaiStruct):
                     else:
                         entry_index = self._io.read_u2be()
                     entry_len = self._io.read_u1()
-                    entry_text = (self._io.read_bytes(entry_len)).decode(u"mac_roman")
-                    self.index_entries.append({'index': entry_index, 'text': entry_text})
+                    entry_raw = self._io.read_bytes(entry_len)
+                    entry_text = entry_raw.decode(u"mac_roman")
+                    self.index_entries.append({'index': entry_index, 'text': entry_text, 'raw_bytes': entry_raw})
 
                 if self.index_entries:
                     self.text = self.index_entries[0]['text']
@@ -212,17 +266,33 @@ class Page(KaitaiStruct):
                             unknown = self._io.read_u2be()
                             y = self._io.read_u2be()
                             x = self._io.read_u2be()
-                            if y < 50000 and x < 1000:
+                            # Mask off high bit (0x8000) which can be set for formatting
+                            if (y & 0x7fff) < 2000 and (x & 0x7fff) < 1000:
                                 self._io.seek(saved_pos - 1)
                                 break
                         self._io.seek(saved_pos)
                         if low_byte == 0:
+                            # Double zero: 00 00 - check if next byte is chunk_count
+                            if self._io.pos() + 8 <= self._io.size():
+                                peek_pos = self._io.pos()
+                                potential_count = self._io.read_u1()
+                                if potential_count > 0 and potential_count < 250:
+                                    unknown = self._io.read_u2be()
+                                    y = self._io.read_u2be()
+                                    x = self._io.read_u2be()
+                                    # Mask off high bit (0x8000) which can be set for formatting
+                                    if (y & 0x7fff) < 2000 and (x & 0x7fff) < 1000:
+                                        self._io.seek(peek_pos - 2)
+                                        break
+                                self._io.seek(peek_pos)
                             continue
-                        entry_text = (self._io.read_bytes(low_byte)).decode(u"mac_roman")
-                        self.additional_entries.append(entry_text)
+                        entry_raw = self._io.read_bytes(low_byte)
+                        entry_text = entry_raw.decode(u"mac_roman")
+                        self.additional_entries.append({'text': entry_text, 'raw_bytes': entry_raw})
                         continue
-                    entry_text = (self._io.read_bytes(next_byte)).decode(u"mac_roman")
-                    self.additional_entries.append(entry_text)
+                    entry_raw = self._io.read_bytes(next_byte)
+                    entry_text = entry_raw.decode(u"mac_roman")
+                    self.additional_entries.append({'text': entry_text, 'raw_bytes': entry_raw})
                     if len(self.additional_entries) > 100:
                         break
                 return
@@ -245,20 +315,58 @@ class Page(KaitaiStruct):
                     next_byte = self._io.read_u1()
 
                     if next_byte == 0x00:
-                        # Could be: 00 FF (end), 00 XX (style marker), or chunk_count
+                        # Could be: 00 FF (end), 00 00 XX (double-zero + chunk_count), 00 XX (style marker)
                         saved_pos = self._io.pos()
                         following = self._io.read_u1()
                         if following == 0xff:
                             break  # End of titles - chunk_count follows immediately
-                        # Check if this looks like chunk_count followed by valid chunk header
+                        if following == 0x00:
+                            # Pattern: 00 00 XX ... - the "00 XX" might be chunk_count
+                            # following (0x00) is high byte of chunk_count
+                            if self._io.pos() + 7 <= self._io.size():
+                                low_byte = self._io.read_u1()
+                                chunk_count = low_byte  # chunk_count = 0x00XX = low_byte
+                                unknown = self._io.read_u2be()
+                                y = self._io.read_u2be()
+                                x = self._io.read_u2be()
+                                # y can have high bit set (0x8000) for formatting, mask it off
+                                y_actual = y & 0x7fff
+                                x_actual = x & 0x7fff
+                                if chunk_count > 0 and chunk_count < 250 and y_actual < 2000 and x_actual < 1000:
+                                    # This is 00 + chunk_count (00 XX) pattern
+                                    self._io.seek(saved_pos)  # Position at first 00 of chunk_count
+                                    break
+                            self._io.seek(saved_pos + 1)  # Skip the 00, continue
+                            continue
+                        # Check if 'following' looks like chunk_count followed by valid chunk header
                         if following < 200 and self._io.pos() + 6 <= self._io.size():
                             unknown = self._io.read_u2be()
                             y = self._io.read_u2be()
                             x = self._io.read_u2be()
-                            if y < 50000 and x < 1000:
+                            # y/x can have high bit set (0x8000) for formatting
+                            y_actual = y & 0x7fff
+                            x_actual = x & 0x7fff
+                            if y_actual < 2000 and x_actual < 1000:
                                 # This looks like chunk_count, seek back to before the 0x00
                                 self._io.seek(saved_pos - 1)
                                 break
+                        # Didn't match - check if this is '00 NN XX' pattern where NN is end marker
+                        # and XX is the actual chunk_count (e.g., 00 02 63 means end marker 02, chunk_count 63)
+                        self._io.seek(saved_pos)
+                        if following < 16 and self._io.pos() + 8 <= self._io.size():
+                            # Skip 'following', read potential chunk_count and validate
+                            self._io.read_u1()  # skip 'following'
+                            potential_chunk_count = self._io.read_u1()
+                            if potential_chunk_count > 0 and potential_chunk_count < 250:
+                                unknown = self._io.read_u2be()
+                                y = self._io.read_u2be()
+                                x = self._io.read_u2be()
+                                y_actual = y & 0x7fff
+                                x_actual = x & 0x7fff
+                                if y_actual < 2000 and x_actual < 1000:
+                                    # This is '00 NN chunk_count' pattern, seek back to chunk_count
+                                    self._io.seek(saved_pos + 1)  # Position at chunk_count
+                                    break
                         # Style marker (00 XX) - skip and continue to read next title
                         self._io.seek(saved_pos + 1)  # Position after the following byte
                         continue
@@ -316,18 +424,34 @@ class Page(KaitaiStruct):
                             unknown = self._io.read_u2be()
                             y = self._io.read_u2be()
                             x = self._io.read_u2be()
-                            if y < 50000 and x < 1000:
+                            # Mask off high bit (0x8000) which can be set for formatting
+                            if (y & 0x7fff) < 2000 and (x & 0x7fff) < 1000:
                                 self._io.seek(saved_pos - 1)
                                 break
                         self._io.seek(saved_pos)
                         if low_byte == 0:
+                            # Double zero: 00 00 - check if next byte is chunk_count
+                            if self._io.pos() + 8 <= self._io.size():
+                                peek_pos = self._io.pos()
+                                potential_count = self._io.read_u1()
+                                if potential_count > 0 and potential_count < 250:
+                                    unknown = self._io.read_u2be()
+                                    y = self._io.read_u2be()
+                                    x = self._io.read_u2be()
+                                    # Mask off high bit (0x8000) which can be set for formatting
+                                    if (y & 0x7fff) < 2000 and (x & 0x7fff) < 1000:
+                                        self._io.seek(peek_pos - 2)
+                                        break
+                                self._io.seek(peek_pos)
                             continue
-                        entry_text = (self._io.read_bytes(low_byte)).decode(u"mac_roman")
-                        self.additional_entries.append(entry_text)
+                        entry_raw = self._io.read_bytes(low_byte)
+                        entry_text = entry_raw.decode(u"mac_roman")
+                        self.additional_entries.append({'text': entry_text, 'raw_bytes': entry_raw})
                         continue
                     # next_byte is entry length
-                    entry_text = (self._io.read_bytes(next_byte)).decode(u"mac_roman")
-                    self.additional_entries.append(entry_text)
+                    entry_raw = self._io.read_bytes(next_byte)
+                    entry_text = entry_raw.decode(u"mac_roman")
+                    self.additional_entries.append({'text': entry_text, 'raw_bytes': entry_raw})
                     if len(self.additional_entries) > 100:
                         break
                 return
@@ -341,7 +465,8 @@ class Page(KaitaiStruct):
 
         def _read(self):
             self.length = self._io.read_u2be()
-            self.text = (self._io.read_bytes(self.length)).decode(u"mac_roman")
+            self.raw_bytes = self._io.read_bytes(self.length)
+            self.text = self.raw_bytes.decode(u"mac_roman")
             self._unnamed2 = self._io.read_bytes(((2 - self._io.pos()) % 2))
 
     class Chunk(KaitaiStruct):

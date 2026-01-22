@@ -1,300 +1,173 @@
 #!/usr/bin/env python3
-"""Debug parser to trace page structure byte-by-byte."""
+"""Debug script to analyze failing pages in THINK Reference databases."""
+
 import click
-import struct
+import sys
 from machfs import Volume
+from resources import pagedirectory, compressiontokens
+import rez
 
-def hexdump(data, start=0, length=32):
-    """Return hex dump of data."""
-    chunk = data[start:start+length]
-    hex_str = chunk.hex(' ')
-    ascii_str = ''.join(chr(b) if 32 <= b < 127 else '.' for b in chunk)
-    return f"{hex_str}  |{ascii_str}|"
 
-def parse_page_debug(data, verbose=False):
-    """Parse page structure with verbose output."""
-    pos = 0
+def hexdump(data, offset=0, length=256):
+    """Print a hex dump of data."""
+    for i in range(0, min(len(data), length), 16):
+        hex_part = ' '.join(f'{b:02x}' for b in data[i:i+16])
+        ascii_part = ''.join(chr(b) if 32 <= b < 127 else '.' for b in data[i:i+16])
+        print(f'{offset+i:08x}  {hex_part:<48}  {ascii_part}')
 
-    # Page marker
-    marker = data[pos:pos+2]
-    print(f"[{pos:4d}] Page marker: {marker.hex()} = {marker.decode('ascii', errors='replace')!r}")
-    pos += 2
 
-    # Hyperlink list size
-    hyperlink_list_size = struct.unpack('>H', data[pos:pos+2])[0]
-    print(f"[{pos:4d}] hyperlink_list_size: {data[pos:pos+2].hex()} = {hyperlink_list_size}")
-    pos += 2
+def get_file_at_path(volume, path):
+    """Navigate to a specific path in the volume."""
+    segments = path.strip('/').split('/')
+    node = volume
+    for segment in segments:
+        if segment and not segment.isspace():
+            node = node[segment]
+    return node
 
-    # This page hyperlink index
-    this_page_idx = struct.unpack('>H', data[pos:pos+2])[0]
-    print(f"[{pos:4d}] this_page_hyperlink_index: {data[pos:pos+2].hex()} = {this_page_idx}")
-    pos += 2
 
-    # Hyperlink list
-    print(f"[{pos:4d}] hyperlink_list ({hyperlink_list_size} entries):")
+def analyze_page(page_data, page_index):
+    """Analyze a single page's structure."""
+    print(f"\n{'='*60}")
+    print(f"Page {page_index} Analysis")
+    print(f"{'='*60}")
+    print(f"Total page size: {len(page_data)} bytes")
+
+    if len(page_data) < 2:
+        print("ERROR: Page too small")
+        return
+
+    marker = page_data[0:2]
+    print(f"Page marker: {marker.hex()} ({'DR' if marker == b'DR' else 'UNEXPECTED'})")
+
+    if marker != b'DR':
+        print("ERROR: Invalid page marker")
+        return
+
+    offset = 2
+
+    hyperlink_list_size = int.from_bytes(page_data[offset:offset+2], 'big')
+    offset += 2
+    this_page_index = int.from_bytes(page_data[offset:offset+2], 'big')
+    offset += 2
+
+    print(f"Hyperlink list size: {hyperlink_list_size}")
+    print(f"This page hyperlink index: {this_page_index} (0x{this_page_index:04x})")
+
+    hyperlinks = []
     for i in range(hyperlink_list_size):
-        val = struct.unpack('>H', data[pos:pos+2])[0]
-        print(f"        [{i}] {data[pos:pos+2].hex()} = {val}")
-        pos += 2
+        hl = int.from_bytes(page_data[offset:offset+2], 'big')
+        hyperlinks.append(hl)
+        offset += 2
+    if hyperlinks:
+        print(f"Hyperlinks: {hyperlinks[:10]}{'...' if len(hyperlinks) > 10 else ''}")
 
-    # Title - handle all formats
-    print(f"\n[{pos:4d}] Title bytes: {hexdump(data, pos, 48)}")
-    format_byte = data[pos]
-    length_or_zero = data[pos + 1]
+    print(f"\nTitle section starts at offset: 0x{offset:04x} ({offset})")
 
-    if format_byte == 1:
-        # Format 0x01
-        extended_style = data[pos + 2]
-        extended_length = data[pos + 3]
-        title_text = data[pos + 4:pos + 4 + extended_length].decode('mac_roman', errors='replace')
-        print(f"[{pos:4d}] FORMAT 0x01: style={extended_style:#x}, len1={extended_length}, title1={title_text!r}")
-        pos += 4 + extended_length
-        second_length = data[pos]
-        second_text = data[pos + 1:pos + 1 + second_length].decode('mac_roman', errors='replace')
-        print(f"[{pos:4d}]   len2={second_length}, title2={second_text!r}")
-        pos += 1 + second_length
-    elif 3 <= format_byte <= 31:
-        # Format 0x03-0x1F: Inside Mac index pages
-        # format_byte = number of linked entries
-        # length_or_zero = high byte of first entry's index
-        num_entries = format_byte
-        print(f"[{pos:4d}] FORMAT 0x{format_byte:02x}: {num_entries} linked entries (Inside Mac index)")
-        pos += 2  # Skip format_byte and length_or_zero
+    format_byte = page_data[offset]
+    second_byte = page_data[offset+1] if offset+1 < len(page_data) else 0
 
-        # Read linked entries
-        for i in range(num_entries):
-            if i == 0:
-                # First entry: length_or_zero was high byte
-                entry_index = (length_or_zero << 8) | data[pos]
-                pos += 1
-            else:
-                entry_index = struct.unpack('>H', data[pos:pos+2])[0]
-                pos += 2
-            entry_len = data[pos]
-            pos += 1
-            entry_text = data[pos:pos+entry_len].decode('mac_roman', errors='replace')
-            pos += entry_len
-            print(f"        Entry {i}: index={entry_index}, len={entry_len}, text={entry_text!r}")
+    print(f"Format byte: 0x{format_byte:02x}")
+    print(f"Second byte: 0x{second_byte:02x}")
 
-        # Read additional unlinked entries until chunk_count
-        print(f"[{pos:4d}] Looking for chunk_count (additional unlinked entries)...")
-        additional = 0
-        while True:
-            saved_pos = pos
-            if pos + 8 > len(data):
-                print(f"[{pos:4d}] Not enough data for heuristic check")
-                break
-            maybe_count = struct.unpack('>H', data[pos:pos+2])[0]
-            # Check if this looks like chunk_count followed by valid chunk header
-            if maybe_count < 1000:
-                unknown = struct.unpack('>H', data[pos+2:pos+4])[0]
-                y = struct.unpack('>H', data[pos+4:pos+6])[0]
-                x = struct.unpack('>H', data[pos+6:pos+8])[0]
-                if y < 2000 and x < 1000:
-                    print(f"[{pos:4d}] Found chunk_count candidate: {maybe_count}, next chunk: unknown={unknown:#x}, y={y}, x={x}")
-                    break
-            # Not chunk_count, read as entry
-            entry_len = data[pos]
-            pos += 1
-            if entry_len == 0:
-                continue
-            if pos + entry_len > len(data):
-                print(f"[{pos-1:4d}] Entry len {entry_len} exceeds data, reverting")
-                pos = saved_pos
-                break
-            entry_text = data[pos:pos+entry_len].decode('mac_roman', errors='replace')
-            pos += entry_len
-            print(f"[{saved_pos:4d}]   Unlinked entry: len={entry_len}, text={entry_text!r}")
-            additional += 1
-            if additional > 50:
-                break
+    print(f"\nHex dump from title start (offset 0x{offset:04x}):")
+    hexdump(page_data[offset:], offset, 128)
 
-        print(f"[{pos:4d}] Total additional entries: {additional}")
-    elif format_byte == 2 and length_or_zero != 0:
-        # Format 0x02 Inside Mac variant: 2 index entries
-        print(f"[{pos:4d}] FORMAT 0x02 Inside Mac variant: 2 linked entries")
-        pos += 2  # Skip format_byte and length_or_zero
+    print(f"\nSearching for potential chunk_count patterns...")
 
-        for i in range(2):
-            if i == 0:
-                entry_index = (length_or_zero << 8) | data[pos]
-                pos += 1
-            else:
-                entry_index = struct.unpack('>H', data[pos:pos+2])[0]
-                pos += 2
-            entry_len = data[pos]
-            pos += 1
-            entry_text = data[pos:pos+entry_len].decode('mac_roman', errors='replace')
-            pos += entry_len
-            print(f"        Entry {i}: index={entry_index}, len={entry_len}, text={entry_text!r}")
+    for search_offset in range(offset, min(offset + 512, len(page_data) - 10)):
+        potential_count = int.from_bytes(page_data[search_offset:search_offset+2], 'big')
+        if 1 <= potential_count <= 500:
+            if search_offset + 8 < len(page_data):
+                unknown = int.from_bytes(page_data[search_offset+2:search_offset+4], 'big')
+                y = int.from_bytes(page_data[search_offset+4:search_offset+6], 'big')
+                x = int.from_bytes(page_data[search_offset+6:search_offset+8], 'big')
+                str_len = int.from_bytes(page_data[search_offset+8:search_offset+10], 'big')
 
-        # Look for chunk_count
-        print(f"[{pos:4d}] Looking for chunk_count...")
-        additional = 0
-        while True:
-            saved_pos = pos
-            if pos + 8 > len(data):
-                break
-            maybe_count = struct.unpack('>H', data[pos:pos+2])[0]
-            if maybe_count < 1000:
-                unknown = struct.unpack('>H', data[pos+2:pos+4])[0]
-                y = struct.unpack('>H', data[pos+4:pos+6])[0]
-                x = struct.unpack('>H', data[pos+6:pos+8])[0]
-                if y < 2000 and x < 1000:
-                    print(f"[{pos:4d}] Found chunk_count candidate: {maybe_count}")
-                    break
-            entry_len = data[pos]
-            pos += 1
-            if entry_len == 0:
-                continue
-            if pos + entry_len > len(data):
-                pos = saved_pos
-                break
-            entry_text = data[pos:pos+entry_len].decode('mac_roman', errors='replace')
-            pos += entry_len
-            print(f"[{saved_pos:4d}]   Unlinked entry: len={entry_len}, text={entry_text!r}")
-            additional += 1
-            if additional > 50:
-                break
-    elif format_byte == 2:
-        # Format 0x02: total_size byte, then multiple titles with style markers
-        # total_size is offset from its position (pos+2) to chunk_count
-        total_size_pos = pos + 2
-        total_size = data[total_size_pos]
-        chunk_count_pos = total_size_pos + total_size
-        extended_length = data[pos + 3]
-        title_text = data[pos + 4:pos + 4 + extended_length].decode('mac_roman', errors='replace')
-        print(f"[{pos:4d}] FORMAT 0x02: total_size={total_size}, chunk_count_pos={chunk_count_pos}, len1={extended_length}, title1={title_text!r}")
-        pos = pos + 4 + extended_length
+                if y < 2000 and x < 1000 and str_len < 5000:
+                    remaining = len(page_data) - search_offset - 2
+                    estimated_chunks = remaining // 20
+                    print(f"  Candidate at 0x{search_offset:04x}: count={potential_count}, "
+                          f"chunk0: unknown=0x{unknown:04x}, y={y}, x={x}, strlen={str_len} "
+                          f"(~{estimated_chunks} chunks could fit)")
 
-        # Read additional titles until end marker or run out of space
-        additional_titles = []
-        while pos < chunk_count_pos:
-            next_byte = data[pos]
 
-            if next_byte == 0x00:
-                # Could be: 00 FF (end), 00 XX (style marker)
-                following = data[pos + 1]
-                if following == 0xff:
-                    print(f"[{pos:4d}]   end marker (00 ff)")
-                    pos += 2
-                    break
-                # Style marker - skip and continue
-                print(f"[{pos:4d}]   style marker (00 {following:02x})")
-                pos += 2
-                continue
-            elif next_byte == 0xff:
-                # Check for FFFF delimiter
-                following = data[pos + 1]
-                if following == 0xff:
-                    print(f"[{pos:4d}]   delimiter (ff ff)")
-                    pos += 2
-                    continue
-                # Unexpected - treat following as title length
-                title_len = following
-                if title_len == 0:
-                    break
-                title_text = data[pos + 2:pos + 2 + title_len].decode('mac_roman', errors='replace')
-                print(f"[{pos:4d}]   len={title_len}, title={title_text!r}")
-                pos += 2 + title_len
-                additional_titles.append(title_text)
-            else:
-                # next_byte is the title length
-                title_len = next_byte
-                title_text = data[pos + 1:pos + 1 + title_len].decode('mac_roman', errors='replace')
-                print(f"[{pos:4d}]   len={title_len}, title={title_text!r}")
-                pos += 1 + title_len
-                additional_titles.append(title_text)
+def try_parse_page(page_data, page_index):
+    """Try to parse the page and show where it fails."""
+    import kaitaistruct
+    import page as page_module
 
-        # Skip remaining padding to reach chunk_count_pos
-        remaining = chunk_count_pos - pos
-        if remaining > 0:
-            print(f"[{pos:4d}]   skipping {remaining} padding bytes")
-            pos += remaining
-        # No additional padding for format 0x02 - already aligned
-    else:
-        # Format 0x00
-        title_length = length_or_zero
-        title_text = data[pos + 2:pos + 2 + title_length].decode('mac_roman', errors='replace')
-        print(f"[{pos:4d}] FORMAT 0x00: length={title_length}, title={title_text!r}")
-        pos += 2 + title_length
+    print(f"\n--- Attempting to parse page {page_index} ---")
+    try:
+        p = page_module.Page(kaitaistruct.KaitaiStream(kaitaistruct.BytesIO(page_data)))
+        print(f"SUCCESS: Parsed {len(p.chunk)} chunks")
+        print(f"  Title: {p.title.text[:50] if hasattr(p.title, 'text') else 'N/A'}...")
 
-        # Padding only for format 0x00 (format 0x01 and 0x02 handle their own alignment)
-        if pos % 2 == 1:
-            pos += 1
-            print(f"        (padded to {pos})")
-
-    # Chunk count
-    chunk_count = struct.unpack('>H', data[pos:pos+2])[0]
-    print(f"\n[{pos:4d}] chunk_count: {data[pos:pos+2].hex()} = {chunk_count}")
-    pos += 2
-
-    if chunk_count == 255:
-        chunk_count2 = struct.unpack('>H', data[pos:pos+2])[0]
-        print(f"[{pos:4d}] chunk_count2: {data[pos:pos+2].hex()} = {chunk_count2}")
-        pos += 2
-        chunk_count = chunk_count2
-
-    print(f"\n[{pos:4d}] Starting {chunk_count} chunks...")
-
-    # Parse chunks
-    for i in range(min(chunk_count, 10)):  # Limit to first 10 for debugging
-        if pos + 8 > len(data):
-            print(f"[{pos:4d}] ERROR: Not enough data for chunk {i} header")
-            break
-
-        unknown = struct.unpack('>H', data[pos:pos+2])[0]
-        ycoord = struct.unpack('>H', data[pos+2:pos+4])[0]
-        xcoord = struct.unpack('>H', data[pos+4:pos+6])[0]
-        content_len = struct.unpack('>H', data[pos+6:pos+8])[0]
-
-        if verbose or i < 3:
-            print(f"[{pos:4d}] Chunk {i}: unknown={unknown:#x}, y={ycoord}, x={xcoord}, content_len={content_len}")
-
-        if pos + 8 + content_len > len(data):
-            print(f"        ERROR: content_len={content_len} exceeds available data ({len(data) - pos - 8} bytes left)")
-            print(f"        Bytes at chunk start: {hexdump(data, pos, 16)}")
-            break
-
-        pos += 8 + content_len
-        # Padding
-        if pos % 2 == 1:
-            pos += 1
-
-    print(f"\n[{pos:4d}] Stopped parsing (position {pos} of {len(data)} bytes)")
+        # Show chunk details
+        for i, chunk in enumerate(p.chunk[:5]):
+            print(f"  Chunk {i}: y={chunk.ycoord}, x={chunk.xcoord}, "
+                  f"strlen={len(chunk.content.text)}, unknown=0x{chunk.unknown:04x}")
+        if len(p.chunk) > 5:
+            print(f"  ... and {len(p.chunk) - 5} more chunks")
+    except Exception as e:
+        print(f"FAILED: {e}")
+        # Try to get more details
+        import traceback
+        traceback.print_exc()
 
 
 @click.command()
 @click.argument('iso', type=click.Path(exists=True))
 @click.argument('db_path')
 @click.argument('page_index', type=int)
-@click.option('--verbose', '-v', is_flag=True, help='Show all chunks')
-def debug_page(iso, db_path, page_index, verbose):
-    """Debug parse a specific page from a database."""
+@click.option('--all-pages', '-a', is_flag=True, help='Analyze all pages briefly')
+@click.option('--parse', '-p', is_flag=True, help='Try to parse the page')
+def debug(iso, db_path, page_index, all_pages, parse):
+    """Debug a specific page in a THINK Reference database."""
     with open(iso, 'rb') as f:
         flat = f.read()
         volume = Volume()
         volume.read(flat)
 
-    # Navigate to database
-    segments = db_path.strip('/').split('/')
-    node = volume
-    for segment in segments:
-        if segment and not segment.isspace():
-            node = node[segment]
+    try:
+        file_obj = get_file_at_path(volume, db_path)
+    except KeyError:
+        print(f"Error: Path not found: {db_path}")
+        sys.exit(1)
 
-    # Get page offsets from resource fork
-    import book
-    b = book.Book(node)
+    if not hasattr(file_obj, 'data'):
+        print(f"Error: Path is not a file: {db_path}")
+        sys.exit(1)
 
-    start, end = b.pageOffsets[page_index]
-    print(f"Page {page_index}: offset {start}-{end} ({end-start} bytes)")
-    print(f"Data fork size: {len(b.data)} bytes")
-    print()
+    print(f"Database: {db_path}")
+    print(f"Data fork size: {len(file_obj.data)} bytes")
+    print(f"Resource fork size: {len(file_obj.rsrc)} bytes")
 
-    page_data = b.data[start:end]
-    parse_page_debug(page_data, verbose)
+    pagedir = pagedirectory.PageDirectory()
+    page_offsets = pagedir.getFromByteArray(file_obj.rsrc)
+    print(f"Total pages: {len(page_offsets)}")
+
+    if all_pages:
+        print("\nAll pages summary:")
+        for idx, (start, end) in enumerate(page_offsets):
+            size = end - start
+            marker = file_obj.data[start:start+2]
+            format_byte = file_obj.data[start+6] if start+6 < len(file_obj.data) else 0
+            print(f"  Page {idx:4d}: offset {start:8d}-{end:8d} ({size:6d} bytes) "
+                  f"marker={marker.hex()} format=0x{format_byte:02x}")
+    else:
+        if page_index >= len(page_offsets):
+            print(f"Error: Page {page_index} out of range (max {len(page_offsets)-1})")
+            sys.exit(1)
+
+        start, end = page_offsets[page_index]
+        page_data = file_obj.data[start:end]
+
+        analyze_page(page_data, page_index)
+
+        if parse:
+            try_parse_page(page_data, page_index)
 
 
 if __name__ == '__main__':
-    debug_page()
+    debug()

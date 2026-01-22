@@ -207,13 +207,18 @@ Example hex for format 0x05 (5 entries):
 - MacRoman Characters
 
 Mode Switches (within string)
-- C1 - Bold
-- C2 - Italic
-- C3 - Bold + Italic
-- FB - CpTk - insert capitalised token, then a space character 
-- FC - CpTk - insert capitalised token
-- FD - CpTk - insert token and insert space after
-- FE - CpTk - insert space and then insert token
+- 01 XX - Tab/column alignment (skip 01 and XX, insert tab)
+- C0-CF - Style change (style index = byte - 0xC0)
+- F0 XX XX YY YY - Image (XX=image ID, YY=width)
+- F1 - Visual separator character (often rendered as Ò, usually indicates section break)
+- FB XX XX - CpTk - insert capitalised token XX, then a space character
+- FC XX XX - CpTk - insert capitalised token XX
+- FD XX XX - CpTk - insert token XX and insert space after
+- FE XX XX - CpTk - insert space and then insert token XX
+- FF - Next byte is literal (escape sequence)
+- 80-D8 - Pixel spacing (converted to space in flow layout)
+
+Note: Token IDs after FB-FE modifiers are 2 bytes big-endian.
 
 I believe that is the byte length is odd then you should read one additional padding zero byte at the end
 
