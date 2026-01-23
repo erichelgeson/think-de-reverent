@@ -21,6 +21,11 @@ class HTML:
         meta_charset = self.site.createElement('meta')
         meta_charset.setAttribute('charset', 'utf-8')
         head.append(meta_charset)
+        # Viewport meta tag for mobile responsiveness
+        meta_viewport = self.site.createElement('meta')
+        meta_viewport.setAttribute('name', 'viewport')
+        meta_viewport.setAttribute('content', 'width=device-width, initial-scale=1')
+        head.append(meta_viewport)
         self.site.append(head)
 
         style = self.site.createElement('style')
@@ -321,9 +326,112 @@ img {
     font-size: 0.9em;
     break-inside: avoid;
 }
+/* Tablet styles */
 @media (max-width: 800px) {
     .trap-index {
         column-count: 1;
+    }
+    ul.index {
+        column-count: 1;
+    }
+    .static-nav {
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+    .search-box {
+        order: 3;
+        max-width: 100%;
+        width: 100%;
+        margin: 10px 0 0 0;
+    }
+}
+
+/* Mobile styles */
+@media (max-width: 600px) {
+    body {
+        padding: 0;
+    }
+    .container {
+        padding: 15px;
+        border-radius: 0;
+    }
+    h1 {
+        font-size: 20px;
+    }
+    .nav {
+        margin: -15px -15px 15px -15px;
+        padding: 10px;
+    }
+    .static-nav {
+        margin: -15px -15px 15px -15px;
+        padding: 10px;
+        flex-direction: column;
+        align-items: stretch;
+    }
+    .static-nav .nav-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+    .static-nav .nav-links a {
+        margin-right: 0;
+    }
+    .search-box {
+        margin: 10px 0 0 0;
+    }
+    .search-results {
+        max-height: 300px;
+    }
+    .breadcrumb {
+        font-size: 13px;
+        word-break: break-word;
+    }
+    .page-title {
+        font-size: 18px;
+    }
+    ul.directory li {
+        padding: 12px 0;
+    }
+    ul.directory a {
+        font-size: 15px;
+    }
+    ul.index-entries {
+        padding: 8px 12px;
+    }
+    .code-block {
+        padding: 10px;
+        font-size: 12px;
+        margin: 10px -15px;
+        border-radius: 0;
+        border-left: none;
+        border-right: none;
+    }
+    .backlinks {
+        font-size: 12px;
+    }
+    .backlinks-list {
+        gap: 6px 12px;
+    }
+    .chunk {
+        word-wrap: break-word;
+        overflow-wrap: break-word;
+    }
+}
+
+/* Very small screens */
+@media (max-width: 400px) {
+    .container {
+        padding: 10px;
+    }
+    h1 {
+        font-size: 18px;
+    }
+    .nav, .static-nav {
+        margin: -10px -10px 10px -10px;
+    }
+    .code-block {
+        margin: 10px -10px;
+        font-size: 11px;
     }
 }
 '''
