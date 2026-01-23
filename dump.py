@@ -539,7 +539,7 @@ document.addEventListener('keydown', (e) => {{
 </body>
 </html>'''
 
-    with open(os.path.join(output_dir, 'index.html'), 'w') as f:
+    with open(os.path.join(output_dir, 'index.html'), 'w', encoding='utf-8') as f:
         f.write(html)
 
 
@@ -564,7 +564,7 @@ def generate_root_index_markdown(databases, output_dir, crossref=None):
     md_lines.append("")
     md_lines.append(f"**{len(databases)}** databases | **{total_pages:,}** pages | **{total_xrefs:,}** cross-references")
 
-    with open(os.path.join(output_dir, 'index.md'), 'w') as f:
+    with open(os.path.join(output_dir, 'index.md'), 'w', encoding='utf-8') as f:
         f.write('\n'.join(md_lines))
 
 
@@ -643,6 +643,7 @@ def export_database(b, db_name, output, debug=False, crossref=None, backlinks=No
     safe_db_name = sanitize_filename(db_name)
     db_output_dir = os.path.join(output, safe_db_name)
     ext = '.md' if output_format == 'md' else '.html'
+    empty_pages = []  # Track pages with no content for logging
 
     try:
         os.makedirs(db_output_dir, exist_ok=True)
@@ -661,7 +662,7 @@ def export_database(b, db_name, output, debug=False, crossref=None, backlinks=No
             index_content = b.renderIndexMarkdown("")
         else:
             index_content = b.renderIndex("", static=True)
-        with open(os.path.join(db_output_dir, f'index{ext}'), 'w') as f:
+        with open(os.path.join(db_output_dir, f'index{ext}'), 'w', encoding='utf-8') as f:
             f.write(index_content)
     except Exception as e:
         print(f"  Error exporting index: {e}", file=sys.stderr)
@@ -695,7 +696,27 @@ def export_database(b, db_name, output, debug=False, crossref=None, backlinks=No
             if page_content is None:
                 # Skip pages with empty titles (graphical index pages)
                 continue
-            with open(os.path.join(db_output_dir, f'{page_index}{ext}'), 'w') as f:
+
+            # Check for empty pages (pages that rendered but have no real content)
+            # An empty page typically has just the header/nav but no chunk divs
+            if output_format == 'html':
+                chunk_count = page_content.count('class="chunk"')
+            else:
+                # For markdown, count non-empty lines after the title
+                lines = [l for l in page_content.split('\n') if l.strip() and not l.startswith('#')]
+                chunk_count = len(lines)
+
+            if chunk_count == 0:
+                page_title = b.pages.get(page_index, f'Page {page_index}')
+                start, end = b.pageOffsets[page_index]
+                empty_pages.append({
+                    'page_index': page_index,
+                    'title': page_title,
+                    'offset': start,
+                    'size': end - start
+                })
+
+            with open(os.path.join(db_output_dir, f'{page_index}{ext}'), 'w', encoding='utf-8') as f:
                 f.write(page_content)
         except Exception as e:
             start, end = b.pageOffsets[page_index]
@@ -704,6 +725,15 @@ def export_database(b, db_name, output, debug=False, crossref=None, backlinks=No
                 page_data = b.data[start:end]
                 hex_preview = page_data[:64].hex(' ')
                 print(f"    First 64 bytes: {hex_preview}", file=sys.stderr)
+
+    # Log empty pages if any were found
+    if empty_pages:
+        log_file = os.path.join(output, 'empty_pages.log')
+        with open(log_file, 'a', encoding='utf-8') as f:
+            for page_info in empty_pages:
+                f.write(f"{db_name}\t{page_info['page_index']}\t{page_info['title']}\t"
+                        f"offset={page_info['offset']}\tsize={page_info['size']}\n")
+        print(f"  WARNING: {len(empty_pages)} empty page(s) logged to empty_pages.log")
 
     return (safe_db_name, len(b.pages))
 
@@ -757,8 +787,8 @@ def dump(iso, output, output_format, list_only, db_path, debug, no_crossref, wor
                     "page": page_idx
                 })
         os.makedirs(output, exist_ok=True)
-        with open(os.path.join(output, 'crossref.json'), 'w') as f:
-            json.dump(crossref_list, f)
+        with open(os.path.join(output, 'crossref.json'), 'w', encoding='utf-8') as f:
+            json.dump(crossref_list, f, ensure_ascii=False)
 
     exported_databases = []
 

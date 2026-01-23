@@ -1,5 +1,21 @@
 from io import BytesIO
 
+# Font-specific glyph mapping: MacRoman bytes that were used as decorative
+# versions of standard ASCII letters in THINK Reference fonts.
+# These only apply when escaped with 0xFF (literal byte marker).
+#
+# We only map characters that are clearly not legitimate letters:
+# - ß (German sharp s) is never used in English text, so it's a stylized B
+# - £ (Pound sign) is never a letter, so it's a stylized L
+#
+# Accented vowels (à, é, î, ö, etc.) are NOT mapped because they could be
+# legitimate accents in names like "Benoît" or "André".
+FONT_GLYPH_MAP = {
+    0xA7: ord('B'),  # ß → B (German sharp s used as stylized B)
+    0xA3: ord('L'),  # £ → L (Pound sign used as stylized L)
+}
+
+
 def readAssetsFromPascalString(data, lastStyle, compressionTokens):
     """Parse assets from Pascal string data.
 
@@ -191,7 +207,11 @@ def readAssetsFromPascalString(data, lastStyle, compressionTokens):
             # Filter out control characters (0x00-0x1F) except for printable ones
             byteVal = int.from_bytes(b, 'big')
             if byteVal >= 0x20 or byteVal == 0x09 or byteVal == 0x0A:  # printable, tab, or newline
-                bytearr += b
+                # Apply font glyph mapping for literal bytes (after 0xFF escape)
+                if nextByteIsLiteral and byteVal in FONT_GLYPH_MAP:
+                    bytearr += bytes([FONT_GLYPH_MAP[byteVal]])
+                else:
+                    bytearr += b
                 xOffsetInCharacters += 1
             nextByteIsLiteral = False
 

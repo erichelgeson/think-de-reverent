@@ -111,15 +111,18 @@ After the marker:
 
 ### Page Title
 
-Three format variants identified:
+Multiple format variants identified based on the first two bytes:
 
 #### Format 0x00 (Simple)
 - First byte is 0x00
 - Second byte is title length
 - Title text follows
 - Inside Mac databases may have additional unlinked entries after the title
-- Additional entries: len(1) + text(len) until 0xFF terminator
-- 0xFF = terminator, chunk_count follows
+- Additional entries: len(1) + text(len) until terminator
+- Terminators:
+  - 0xFF = explicit end marker
+  - 0x00 0x00 XX pattern (chunk_count)
+  - Scan-based fallback to find chunk boundary
 
 #### Format 0x01 (Extended)
 - 0x01 0x00 marker
@@ -130,7 +133,11 @@ Three format variants identified:
 - Title2 text
 - Inside Mac databases may have additional unlinked entries after the two titles
 - Additional entries: len(1) + text(len) until terminator
-- Terminators: 0xFF, or 0x00 0xFF, or 0x00 XX where XX followed by valid chunk header
+- Terminators:
+  - 0xFF = explicit end marker
+  - 0x00 0xFF = end marker
+  - 0x00 0x00 XX pattern (chunk_count)
+  - Scan-based fallback to find chunk boundary
 
 #### Format 0x02 (MacTech Multi-title)
 When second byte = 0x00:
@@ -141,10 +148,12 @@ When second byte = 0x00:
 - Then repeating until end marker:
   - 0x00 XX = style marker (skip 2 bytes, continue reading titles)
   - 0xFF 0xFF = delimiter (skip 2 bytes, continue reading titles)
-  - 0xFF 0x00 = end marker, chunk_count follows
-  - 0x00 0xFF = end marker, chunk_count follows
   - Otherwise: 1-byte titleN length + titleN text
-- Also detects chunk_count via heuristic (00 XX where XX is small and followed by valid chunk header)
+- Terminators:
+  - 0xFF 0x00 = end marker
+  - 0x00 0xFF = end marker
+  - 0x00 0x00 XX pattern (chunk_count)
+  - Scan-based fallback to find chunk boundary
 
 Example hex for 3 titles:
 ```
@@ -162,6 +171,11 @@ When second byte != 0x00:
 - 0x02 XX marker where XX = high byte of first entry's index
 - 2 indexed entries (same structure as Format 0x03-0x1F)
 - Additional unlinked entries until terminator
+- Terminators:
+  - 0xFF = explicit end marker
+  - 0x00 0xFF = end marker
+  - 0x00 0x00 XX pattern (chunk_count)
+  - Scan-based fallback to find chunk boundary
 
 #### Format 0x03-0x1F (Inside Mac Index Pages)
 These formats are used by Inside Mac databases for index/table of contents pages.
@@ -180,7 +194,8 @@ Structure:
 3. Terminators:
    - 0xFF = explicit end marker
    - 0x00 0xFF = end marker
-   - 0x00 XX where XX is small and followed by valid chunk header (heuristic)
+   - 0x00 0x00 XX where XX > 0 and followed by valid chunk header (chunk_count pattern)
+   - Scan-based fallback: find first valid chunk header, chunk_count is 1-2 bytes before it
 
 4. chunk_count follows terminator
 
@@ -196,10 +211,70 @@ Example hex for format 0x05 (5 entries):
 00 07                        # chunk_count=7
 ```
 
+#### Format 0x01-0x1F with length_or_zero=0xFF (FFFF-Delimited Entries)
+When format_byte is 0x01-0x1F and length_or_zero=0xFF, entries are FFFF-delimited strings instead of indexed entries.
+
+Structure:
+1. 0xFF 0xFF delimiter precedes each entry
+2. Each entry: len(1) + text(len)
+3. Continues reading until:
+   - 0x00 0xFF = end marker
+   - 0x00 0x00 XX pattern (chunk_count)
+   - Scan-based fallback to find chunk boundary
+
+Example hex:
+```
+03 FF                        # format=0x03, length_or_zero=0xFF
+FF FF 0C "First Entry"       # FFFF delimiter + entry
+FF FF 0D "Second Entry"      # FFFF delimiter + entry
+00 FF                        # end marker
+05                           # chunk_count=5
+```
+
 ### Chunk Count
 
-- UInt16 - chunk_count (if 0xFF, read another UInt16 for actual count)
+The chunk_count value indicates how many content chunks follow the title section.
 
+Reading chunk_count:
+1. Read first byte as chunk_count
+2. If chunk_count == 0xFF (255), read another UInt16 for actual count (extended mode)
+
+**Important**: The extended mode (chunk_count=255) can cause issues if the parser has not correctly found the title/chunk boundary. When the parser incorrectly positions at a chunk header byte sequence `00 00 XX YY ...`, it may interpret this as:
+- First byte 0x00 = chunk_count=0 (no chunks), or
+- The byte value 255 triggering extended mode, consuming valid chunk header bytes
+
+This is why the scan-based fallback is critical - it finds the actual chunk boundary regardless of title format complexity.
+
+### Chunk Header Structure
+
+Each content chunk begins with an 8-byte header:
+
+```
+Offset  Size  Field
+0       2     unknown (always 0x0000 for text chunks)
+2       2     ycoord (vertical position, high bit = reference flag)
+4       2     xcoord (horizontal position, high bit may be set)
+6       2     str_len (string length in bytes)
+```
+
+Validation criteria for valid chunk headers:
+- unknown == 0
+- (ycoord & 0x7FFF) < 2000 (reasonable screen coordinate)
+- (xcoord & 0x7FFF) < 1000 (reasonable screen coordinate)
+- str_len < 5000 (reasonable string length)
+
+### Scan-Based Fallback for Title/Chunk Boundary
+
+When normal title parsing fails to find the chunk boundary (e.g., complex entry sequences without clear terminators), the parser uses a scan-based fallback:
+
+1. Start scanning from current position
+2. For each position, read 8 bytes as a potential chunk header
+3. Validate using chunk header criteria above
+4. If valid, the chunk_count is found 1-2 bytes before this position:
+   - Try 1 byte before: if non-zero, this is chunk_count
+   - If 1 byte before is 0, try 2 bytes before as UInt16
+
+This approach works because chunk headers have a distinctive byte pattern that is unlikely to occur randomly in title entry data.
 
 ### String
 

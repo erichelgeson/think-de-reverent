@@ -17,7 +17,10 @@ class HTML:
         self.currentChunkIsSeparator = True
 
         head = self.site.createElement('head')
-        head.append(domonic.meta(_content='text/html; charset=utf-8'))
+        # Use standard HTML5 charset declaration
+        meta_charset = self.site.createElement('meta')
+        meta_charset.setAttribute('charset', 'utf-8')
+        head.append(meta_charset)
         self.site.append(head)
 
         style = self.site.createElement('style')
@@ -678,18 +681,17 @@ img {
             ul.append(li)
 
         # Add external backlinks (cross-database)
+        from dump import sanitize_filename
         for source_db, source_page, source_title in sorted(external, key=lambda x: (x[0], x[2])):
             li = self.site.createElement('li')
+            safe_db_name = sanitize_filename(source_db)
             if self.static:
-                # Sanitize the database name for the path
-                from resources.crossref import sanitize_filename
-                safe_db_name = sanitize_filename(source_db)
                 href = f'../{safe_db_name}/{source_page}.html'
             else:
                 href = f'/{source_db}/{source_page}'
             link = domonic.a(_href=href)
-            # Show database name for external refs
-            display_text = f'{source_title} ({source_db})'
+            # Show sanitized database name for external refs
+            display_text = f'{source_title} ({safe_db_name})'
             link.append(self.site.createTextNode(display_text))
             li.append(link)
             ul.append(li)
@@ -746,7 +748,7 @@ img {
             script.append(self.site.createTextNode(self._generateSearchJS()))
             self.body.append(script)
 
-        return self.site.toString()
+        return '<!DOCTYPE html>\n' + self.site.toString()
 
     def _generateSearchJS(self):
         """Generate JavaScript for the search functionality."""

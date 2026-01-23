@@ -230,12 +230,12 @@ class Markdown:
             self.lines.append(f"- [{page_title}]({href})")
 
         # Add external backlinks (cross-database)
-        from resources.crossref import sanitize_filename
+        from dump import sanitize_filename
         for source_db, source_page, source_title in sorted(external, key=lambda x: (x[0], x[2])):
             safe_db_name = sanitize_filename(source_db)
             href = f'../{safe_db_name}/{source_page}.md'
-            # Show database name for external refs
-            self.lines.append(f"- [{source_title} ({source_db})]({href})")
+            # Show sanitized database name for external refs
+            self.lines.append(f"- [{source_title} ({safe_db_name})]({href})")
 
     def generateMarkdown(self):
         """Generate final markdown output."""
