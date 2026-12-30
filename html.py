@@ -58,10 +58,32 @@ body {
     line-height: 1.5;
 }
 .chunk {
-    margin-bottom: 0.5em;
+    margin-bottom: 0;
     white-space: pre-wrap;
     tab-size: 20;
     -moz-tab-size: 20;
+}
+table.aligned-table {
+    border-collapse: collapse;
+    margin: 0.25em 0 0.5em 0;
+}
+table.aligned-table td {
+    padding: 1px 16px 1px 0;
+    vertical-align: top;
+}
+table.aligned-table td.col-right {
+    text-align: right;
+    white-space: nowrap;
+}
+table.aligned-table td.col-left {
+    text-align: left;
+    white-space: nowrap;
+}
+table.aligned-table td.col-mid {
+    white-space: nowrap;
+}
+table.aligned-table td.col-last {
+    padding-right: 0;
 }
 .code-block {
     background-color: #f5f5f5;
@@ -415,6 +437,10 @@ img {
     .chunk {
         word-wrap: break-word;
         overflow-wrap: break-word;
+        margin-left: 0 !important;
+    }
+    table.aligned-table {
+        margin-left: 0 !important;
     }
 }
 
@@ -440,7 +466,7 @@ img {
             s += '.style{} {{\n'.format(id)
             s += '\tfont-family: {};\n'.format(style['FONT'])
             # Scale up font sizes from original Mac 72dpi to modern screens
-            scaled_size = max(14, int(style['SIZE'] * 1.4))
+            scaled_size = max(11, round(style['SIZE'] * 1.4, 1))
             s += '\tfont-size: {}px;\n'.format(scaled_size)
 
             if 'BOLD' in style:
@@ -470,6 +496,13 @@ img {
     def getTextElementFromAsset(self, asset, pathPrefix=''):
         text_content = asset['TEXT']
         styleIndex = asset['STYLE']
+
+        # Relative horizontal pixel skip (0x81-0xBF): render exact scaled width
+        if 'PIXELS' in asset:
+            px = max(4, int(asset['PIXELS'] * 1.4))
+            span = domonic.span(_class='pskip', _style=f'display:inline-block;width:{px}px;')
+            span.append(self.site.createTextNode(' '))
+            return span
 
         span = domonic.span(_class="style{}".format(styleIndex))
 
@@ -688,9 +721,17 @@ img {
             self.inCodeBlock = False
             self.codeBlock = None
 
-    def startChunk(self, linkTarget=None, inCodeBlock=False):
+    def startChunk(self, linkTarget=None, inCodeBlock=False, xcoord=0, gap_px=0):
         self.currentChunk = self.site.createElement('div')
         self.currentChunk.setAttribute('class', 'chunk')
+        styles = []
+        if not inCodeBlock and xcoord and xcoord > 10:
+            indent_px = int((xcoord - 4) * 1.4)
+            styles.append(f'margin-left: {indent_px}px;')
+        if not inCodeBlock and gap_px and gap_px > 0:
+            styles.append(f'margin-top: {gap_px}px;')
+        if styles:
+            self.currentChunk.setAttribute('style', ' '.join(styles))
         self.currentLinkTarget = linkTarget
         self.currentChunkIsSeparator = True  # Assume separator until we see non-separator content
         self.chunkInCodeBlock = inCodeBlock
@@ -727,6 +768,41 @@ img {
             self.currentChunk = None
             self.currentLinkTarget = None
             self.currentChunkIsSeparator = True
+
+    def addAlignedTable(self, rows, min_xcoord=0, pathPrefix='', col0_align='right', gap_px=0):
+        """Render consecutive tabular chunks as a clean HTML table."""
+        table = self.site.createElement('table')
+        table.setAttribute('class', 'aligned-table')
+        styles = []
+        if min_xcoord and min_xcoord > 10:
+            indent_px = int((min_xcoord - 4) * 1.4)
+            styles.append(f'margin-left: {indent_px}px;')
+        if gap_px and gap_px > 0:
+            styles.append(f'margin-top: {gap_px}px;')
+        if styles:
+            table.setAttribute('style', ' '.join(styles))
+
+        max_cols = max(len(r) for r in rows)
+        for cols in rows:
+            tr = self.site.createElement('tr')
+            for ci in range(max_cols):
+                td = self.site.createElement('td')
+                if ci == 0:
+                    td.setAttribute('class', 'col-right' if col0_align == 'right' else 'col-left')
+                elif ci < max_cols - 1:
+                    td.setAttribute('class', 'col-mid')
+                else:
+                    td.setAttribute('class', 'col-last')
+                if ci < len(cols):
+                    for asset in cols[ci]:
+                        if 'TEXT' in asset and asset['TEXT']:
+                            td.append(self.getTextElementFromAsset(asset, pathPrefix=pathPrefix))
+                        elif 'IMAGE' in asset:
+                            td.append(self.getImageElement(asset))
+                tr.append(td)
+            table.append(tr)
+
+        self.container.append(table)
 
     def addAsset(self, x, y, asset, pathPrefix=''):
         if self.currentChunk is None:

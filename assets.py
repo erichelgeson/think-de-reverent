@@ -136,7 +136,7 @@ def readAssetsFromPascalString(data, lastStyle, compressionTokens,
                     elif b == 0xFD:
                         tokenString = tokenString + ' '
                     elif b == 0xFE:
-                        tokenString = ' ' + tokenString
+                        tokenString = tokenString
                     tokenBytes = tokenString.encode('mac_roman', errors='replace')
                     bytearr += tokenBytes
                     xOffsetInCharacters += len(tokenBytes)
@@ -176,31 +176,31 @@ def readAssetsFromPascalString(data, lastStyle, compressionTokens,
             currentStyle = newStyle
 
         elif b == 0x80:
-            # 0x80 <u16be pixels>: 2-byte horizontal pixel skip / column positioning
+            # 0x80 <u16be abs_x>: Absolute horizontal tab stop (MoveTo(abs_x, y))
             if i + 2 <= byteLen:
-                pixels = (buffer[i] << 8) | buffer[i + 1]
+                abs_x = (buffer[i] << 8) | buffer[i + 1]
                 i += 2
             else:
-                pixels = 0
+                abs_x = 0
                 i = byteLen
-            # Pixel skips are cursor moves (Move(dx, 0)), never underlined or linked
+            # Pixel skips are cursor moves, never underlined or linked
             flush_text()
             if inLinkStyle:
                 currentLink = None
                 inLinkStyle = False
             sawPixelSkip = True
-            output.append({'TEXT': '\t' if pixels >= 24 else ' ', 'STYLE': 0})
+            output.append({'TEXT': '\t', 'STYLE': 0, 'ABS_X': abs_x})
             xOffsetInCharacters += 1
 
         elif 0x81 <= b <= 0xBF:
-            # 0x81-0xBF: 1-byte horizontal pixel skip (1..63 pixels)
+            # 0x81-0xBF: Relative horizontal pixel advance (Move(b - 0x80, 0), 1..63px)
             pixels = b - 0x80
             flush_text()
             if inLinkStyle:
                 currentLink = None
                 inLinkStyle = False
             sawPixelSkip = True
-            output.append({'TEXT': '\t' if pixels >= 24 else ' ', 'STYLE': 0})
+            output.append({'TEXT': ' ', 'STYLE': 0, 'PIXELS': pixels})
             xOffsetInCharacters += 1
 
         elif b == 0x00:

@@ -105,7 +105,7 @@ class Markdown:
         separator_chars = {'Ò', '"', ' ', '\t', '\n', '\r'}
         return all(c in separator_chars for c in text)
 
-    def startChunk(self, linkTarget=None, inCodeBlock=False):
+    def startChunk(self, linkTarget=None, inCodeBlock=False, xcoord=0, gap_px=0):
         """Start a new chunk."""
         self.chunk_link = linkTarget
         self.chunk_is_separator = True

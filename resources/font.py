@@ -44,7 +44,7 @@ class FontMapper:
         return False
 
     def fontIDToFamily(self, id):
-        sans = 'Arial, Helvetica, sans-serif'
+        sans = 'Geneva, Verdana, Arial, Helvetica, sans-serif'
         serif = 'Georgia, "Times New Roman", Times, serif'
         mono = 'Monaco, Menlo, Consolas, "Courier New", monospace'
 

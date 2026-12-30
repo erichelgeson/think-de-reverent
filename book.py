@@ -55,14 +55,38 @@ class Book:
                     return False
         return has_text
 
+    def _splitRowColumns(self, content_assets, min_gap=1):
+        """Split a chunk's assets into columns separated by PIXELS skips >= min_gap (or ABS_X)."""
+        cols = [[]]
+        max_gap = 0
+        for a in content_assets:
+            if 'PIXELS' in a:
+                if a['PIXELS'] >= min_gap:
+                    max_gap = max(max_gap, a['PIXELS'])
+                    if cols[-1]:
+                        cols.append([])
+                else:
+                    cols[-1].append(a)
+            elif 'ABS_X' in a:
+                max_gap = max(max_gap, 32)
+                if cols[-1]:
+                    cols.append([])
+            elif a.get('HR') or 'IMAGE' in a:
+                return None, 0
+            else:
+                cols[-1].append(a)
+        if not cols[-1]:
+            cols.pop()
+        return (cols, max_gap) if len(cols) >= 2 else (None, 0)
+
     def _renderChunks(self, p, outputPage, pathPrefix):
         """Shared chunk rendering loop for both HTML and Markdown outputs."""
         hyperlinks = p.hyperlink_list if hasattr(p, 'hyperlink_list') else []
         link_iter = iter(hyperlinks)
 
-        inCodeBlock = False
-        inExplicitCode = False  # 0xF3 00 ... 0xF5 00 explicit code example block
-
+        # Pre-parse all chunks so we can detect consecutive right-aligned tabular runs
+        # (e.g., Returns: error code tables where column 0 is right-aligned via varying xcoord).
+        parsed_chunks = []
         for chunk in p.chunk:
             processedAssets = assets.readAssetsFromPascalString(
                 chunk.content.raw_bytes,
@@ -72,6 +96,17 @@ class Book:
                 linkIterator=link_iter,
                 hasLinks=getattr(chunk, 'has_links', False),
             )
+            parsed_chunks.append((chunk, processedAssets))
+
+        inCodeBlock = False
+        inExplicitCode = False  # 0xF3 00 ... 0xF5 00 explicit code example block
+        supports_table = hasattr(outputPage, 'addAlignedTable')
+        prev_chunk_y = None
+
+        idx = 0
+        n = len(parsed_chunks)
+        while idx < n:
+            chunk, processedAssets = parsed_chunks[idx]
 
             # Check for explicit 0xF3 / 0xF5 code example delimiters
             has_code_start = any(a.get('CODE_START') for a in processedAssets)
@@ -89,11 +124,83 @@ class Book:
                 if inCodeBlock:
                     outputPage.endCodeBlock()
                     inCodeBlock = False
+                idx += 1
                 continue
 
             if not content_assets:
                 # Pure delimiter chunk (e.g., standalone 0xF3 00)
+                idx += 1
                 continue
+
+            # Detect consecutive tabular rows (HTML only, outside code blocks):
+            # Case A: Right-aligned col0 (e.g., Returns: error code tables) — same column count, varying xcoord
+            # Case B: Left-aligned col0 (e.g., function signature + params + indented 'returns' line) —
+            #         rows share base xcoord with large column skips (>= 16px), optionally followed by
+            #         an indented continuation row (e.g. 'returns' at x > base_x + 40) shifted into col 1.
+            if supports_table and not inExplicitCode and not has_code_start and not has_code_end and not self._isChunkMonospace(content_assets):
+                first_cols, first_gap = self._splitRowColumns(content_assets)
+                if first_cols is not None:
+                    base_x = chunk.xcoord
+                    run_rows = [first_cols]
+                    run_xs = [base_x]
+                    run_gaps = [first_gap]
+                    prev_y = chunk.ycoord
+                    j = idx + 1
+                    while j < n:
+                        ch2, pa2 = parsed_chunks[j]
+                        if any(a.get('CODE_START') or a.get('CODE_END') for a in pa2):
+                            break
+                        if abs(ch2.ycoord - prev_y) > 20:
+                            break
+                        ca2 = [a for a in pa2 if not a.get('CODE_START') and not a.get('CODE_END')]
+                        if not ca2 or self._isChunkMonospace(ca2):
+                            break
+                        cols2, gap2 = self._splitRowColumns(ca2)
+                        if cols2 is None:
+                            break
+                        run_rows.append(cols2)
+                        run_xs.append(ch2.xcoord)
+                        run_gaps.append(gap2)
+                        prev_y = ch2.ycoord
+                        j += 1
+
+                    if len(run_rows) >= 2:
+                        col_counts = {len(r) for r in run_rows}
+                        gap_px = 0
+                        if prev_chunk_y is not None:
+                            dy = chunk.ycoord - prev_chunk_y
+                            if dy > 18:
+                                gap_px = min(48, int((dy - 13) * 1.1))
+
+                        # Case A: Right-aligned col0 (all rows same column count, xcoord varies, small gaps)
+                        if len(col_counts) == 1 and len(set(run_xs)) >= 2 and max(run_gaps) <= 20:
+                            if inCodeBlock:
+                                outputPage.endCodeBlock()
+                                inCodeBlock = False
+                            outputPage.addAlignedTable(run_rows, min_xcoord=min(run_xs), pathPrefix=pathPrefix,
+                                                       col0_align='right', gap_px=gap_px)
+                            prev_chunk_y = prev_y
+                            idx = j
+                            continue
+
+                        # Case B: Left-aligned col0 (rows start with >=2 at base_x and have large column skips >= 16px)
+                        base_x_count = sum(1 for x in run_xs if abs(x - base_x) <= 2)
+                        if base_x_count >= 2 and max(run_gaps) >= 16:
+                            # Shift any indented rows (e.g. 'returns' at x > base_x + 40) into column 1
+                            aligned_rows = []
+                            for r, rx in zip(run_rows, run_xs):
+                                if rx > base_x + 40:
+                                    aligned_rows.append([[]] + r)
+                                else:
+                                    aligned_rows.append(r)
+                            if inCodeBlock:
+                                outputPage.endCodeBlock()
+                                inCodeBlock = False
+                            outputPage.addAlignedTable(aligned_rows, min_xcoord=base_x, pathPrefix=pathPrefix,
+                                                       col0_align='left', gap_px=gap_px)
+                            prev_chunk_y = prev_y
+                            idx = j
+                            continue
 
             if not inExplicitCode:
                 # Outside explicit 0xF3..0xF5 blocks, use monospace font (Monaco/Courier)
@@ -106,16 +213,26 @@ class Book:
                     outputPage.endCodeBlock()
                     inCodeBlock = False
 
-            outputPage.startChunk(None, inCodeBlock=inCodeBlock)
+            # Compute paragraph gap from actual ycoord delta (consecutive lines are ~10-16px apart)
+            gap_px = 0
+            if prev_chunk_y is not None:
+                dy = chunk.ycoord - prev_chunk_y
+                if dy > 18:
+                    gap_px = min(48, int((dy - 13) * 1.1))
+
+            outputPage.startChunk(None, inCodeBlock=inCodeBlock, xcoord=chunk.xcoord, gap_px=gap_px)
             for asset in content_assets:
                 outputPage.addAsset(chunk.xcoord, chunk.ycoord, asset, pathPrefix=pathPrefix)
             outputPage.endChunk()
+            prev_chunk_y = chunk.ycoord
 
             if has_code_end:
                 inExplicitCode = False
                 if inCodeBlock:
                     outputPage.endCodeBlock()
                     inCodeBlock = False
+
+            idx += 1
 
         if inCodeBlock:
             outputPage.endCodeBlock()

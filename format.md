@@ -104,8 +104,8 @@ When a chunk has `ycoord_raw < 0`, each run of text styled with a hyperlink styl
 | `0x11`–`0x14` | 1 | Classic Mac Chicago UI glyphs (`0x11`=⌘, `0x12`=✓, `0x13`=◆, `0x14`=) |
 | `0x20`–`0x7E` | 1 | Literal ASCII character |
 | `0x7F` | 1 | Non-printing filler byte (ignored) |
-| `0x80 <u2be>` | 3 | Horizontal pixel advance (16-bit big-endian pixel offset) |
-| `0x81`–`0xBF` | 1 | Horizontal pixel advance (`byte - 0x80`, 1–63 pixels) |
+| `0x80 <u2be>` | 3 | Absolute horizontal tab stop (`MoveTo(x, y)` in pixels) |
+| `0x81`–`0xBF` | 1 | Relative horizontal pixel advance (`Move(byte - 0x80, 0)`, 1–63 pixels) |
 | `0xC0`–`0xEF` | 1 | Switch `FInf` text style (`style_id = byte - 0xC0`, 0–47) |
 | `0xF0 <u2be id> <u2be width>` | 5 | Inline `PICT` image resource ID and display width |
 | `0xF1 <u1 flags> <u2be width>` | 4 | Horizontal rule / section divider |
@@ -116,5 +116,5 @@ When a chunk has `ycoord_raw < 0`, each run of text styled with a hyperlink styl
 | `0xFB <u2be id>` | 3 | Insert `CpTk[id]` with first letter capitalized + trailing space |
 | `0xFC <u2be id>` | 3 | Insert `CpTk[id]` with first letter capitalized |
 | `0xFD <u2be id>` | 3 | Insert `CpTk[id]` + trailing space |
-| `0xFE <u2be id>` | 3 | Insert leading space + `CpTk[id]` |
+| `0xFE <u2be id>` | 3 | Insert `CpTk[id]` as-is (no capitalization, no extra space) |
 | `0xFF <u1 byte>` | 2 | Escaped literal MacRoman byte |
