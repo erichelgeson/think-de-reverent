@@ -452,55 +452,55 @@ img {
             if 'UNDERLINED' in style:
                 s += '\ttext-decoration: underline;\n'
 
+            if 'OUTLINED' in style:
+                s += '\t-webkit-text-stroke: 0.5px currentColor;\n'
+
+            if 'SHADOWED' in style:
+                s += '\ttext-shadow: 1px 1px 1px #999;\n'
+
+            if 'CONDENSED' in style:
+                s += '\tletter-spacing: -0.04em;\n'
+
+            if 'EXTENDED' in style:
+                s += '\tletter-spacing: 0.08em;\n'
+
             s += '}\n'
         return s
 
-    def getTextElementFromAsset(self, asset):
+    def getTextElementFromAsset(self, asset, pathPrefix=''):
         text_content = asset['TEXT']
         styleIndex = asset['STYLE']
 
         span = domonic.span(_class="style{}".format(styleIndex))
 
-        # Check if text contains separators (⁄ or Ó) indicating multiple crossref targets
-        # ⁄ is Mac Roman division slash used as column separator, Ó sometimes used similarly
-        if self.crossref and ('⁄' in text_content or 'Ó' in text_content):
-            # Split on separators but keep them
-            import re
-            parts = re.split(r'([⁄Ó])', text_content)
-            for part in parts:
-                if part in ('⁄', 'Ó'):
-                    # Separator - render as tab for column layout
-                    span.append(self.site.createTextNode('\t'))
-                elif part.strip():
-                    # Potential crossref target
-                    lookup_text = part.strip()
-                    crossref_url = self.crossref.get_link_url(lookup_text, self.current_db, self.static)
-                    if crossref_url:
-                        link = domonic.a(_href=crossref_url, _class='crossref')
-                        link.append(self.site.createTextNode(part))
-                        span.append(link)
-                    else:
-                        span.append(self.site.createTextNode(part))
-                else:
-                    # Whitespace or empty - preserve it
-                    if part:
-                        span.append(self.site.createTextNode(part))
+        def make_node(txt):
+            if asset.get('SUBSCRIPT'):
+                sub = self.site.createElement('sub')
+                sub.append(self.site.createTextNode(txt))
+                return sub
+            return self.site.createTextNode(txt)
+
+        # 1. Explicit intra-database hyperlink from Page.hyperlink_list
+        link_page = asset.get('LINK')
+        if link_page is not None and link_page != 0xFFFF:
+            href = f'{link_page}.html' if self.static else f'{pathPrefix}/{link_page}'
+            link = domonic.a(_href=href, _class='pagelink')
+            link.append(make_node(text_content))
+            span.append(link)
+            return span
+
+        # 2. Cross-reference lookup (for 0xFFFF external links or known API names)
+        lookup_text = text_content.strip()
+        crossref_url = None
+        if self.crossref and lookup_text:
+            crossref_url = self.crossref.get_link_url(lookup_text, self.current_db, self.static)
+
+        if crossref_url:
+            link = domonic.a(_href=crossref_url, _class='crossref')
+            link.append(make_node(text_content))
+            span.append(link)
         else:
-            # Normal single-item crossref lookup
-            lookup_text = text_content.strip()
-            crossref_url = None
-
-            if self.crossref and lookup_text:
-                crossref_url = self.crossref.get_link_url(lookup_text, self.current_db, self.static)
-
-            if crossref_url:
-                # Wrap text in a link
-                link = domonic.a(_href=crossref_url, _class='crossref')
-                link.append(self.site.createTextNode(text_content))
-                span.append(link)
-            else:
-                text = self.site.createTextNode(text_content)
-                span.append(text)
+            span.append(make_node(text_content))
 
         return span
 
@@ -728,21 +728,24 @@ img {
             self.currentLinkTarget = None
             self.currentChunkIsSeparator = True
 
-    def addAsset(self, x, y, asset):
+    def addAsset(self, x, y, asset, pathPrefix=''):
         if self.currentChunk is None:
             self.startChunk()
 
+        if asset.get('HR'):
+            # Horizontal rule (0xF1 opcode): if chunk already has content, append <hr>
+            if not self.currentChunkIsSeparator:
+                self.currentChunk.append(self.site.createElement('hr'))
+            return
+
         if 'TEXT' in asset:
-            # Skip empty text assets (used for style resets)
+            # Skip empty text assets
             if not asset['TEXT']:
                 return
-            # Check if this text breaks the separator pattern
-            if not self._isSeparatorText(asset['TEXT']):
-                self.currentChunkIsSeparator = False
-            self.currentChunk.append(self.getTextElementFromAsset(asset))
+            self.currentChunkIsSeparator = False
+            self.currentChunk.append(self.getTextElementFromAsset(asset, pathPrefix=pathPrefix))
 
         if 'IMAGE' in asset:
-            # Images break the separator pattern
             self.currentChunkIsSeparator = False
             self.currentChunk.append(self.getImageElement(asset))
 

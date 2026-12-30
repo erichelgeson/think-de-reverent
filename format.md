@@ -1,299 +1,120 @@
-## THINK Reference
+## THINK Reference Binary Format
 
-_Best guess at the format_
+_Verified against all 37 databases / 5,646 pages on `MacTech_CD_v1-17.toast` (100% exact byte-for-byte parse with 0 leftover bytes and 5,646/5,646 exact inline hyperlink matches)._
 
-## Glossary
+All multi-byte integers are big-endian. Structures are 2-byte aligned (68k Mac alignment).
 
-Where possible original terminology has been used to keep consistent.
-
-- Volume
-- Issue
-- Page - An article which a hyperlink can lead to (PgDr/PageDirectory Resource Type)
-
-## WIP Notes
-
-- Develop 1991 - SYSTEM 7.0 Q & AMACINTOSH DEVELOPER TECHNICAL SUPPORT
-
-There are lines in the same paragraph receiving different styles (second one font is crazy big) which indicates that parsing the style from the string is not working correctly.
-
-
-If a db is moved to its own directory away from the index db then none of the buttons which normally go to the index work. So the index db individually stores all the indices and files must either cross reference or follow a filename convention.
-
-Packbits compression (an apple run-length encoding) could be used. The hex 80 (128) always appears to be followed by 00 or 01 which would indicate runlength encodings of 1 or 2. After trying packbits at various offsets into the page it appears to not be the compression used. Many cases of string which appear complete being correupted by the 'decoding'.
-
-80 - No operation, treat next byte as header byte
-0 - 7F - 1 + n literal bytes of data
-FF to 81 - one byte of data repeated 1 - N times
-
-
-
-PgDr page offsets get us to the start of pages, which are marked with `0x4452000000` followed by a string.
-
-Its been suggested that the strings are probably using style runs, but they don't immediately appear to match those structs.
+---
 
 ## Resource Fork
 
-### BInf : Button Information
+### `PgDr` (ID 128) — Page Directory
+Array of `u4be` byte offsets into the data fork. Each page `i` spans `offsets[i] .. offsets[i+1]`.
 
-The viewer has four buttons on the left-hand side which change based on the database file being used. This contains the text for them.
+### `FInf` (ID 128) — Font / Style Table
+Array of 10-byte records (up to 48 styles, indexed by rich-text opcodes `0xC0`–`0xEF`):
 
-### FInf
+| Offset | Type | Meaning |
+|--------|------|---------|
+| 0 | `u2be` | Classic Mac Font ID (`0`=Chicago, `2`=New York, `3`=Geneva, `4`=Monaco, `20`=Times, `21`=Helvetica, `22`=Courier, `23`=Symbol) |
+| 2 | `u2be` | Font size in points |
+| 4 | `u2be` | Style flags: QuickDraw `Style` bits (`0x01`=Bold, `0x02`=Italic, `0x04`=Underline, `0x08`=Outline, `0x10`=Shadow, `0x20`=Condense, `0x40`=Extend) + THINK Reference flags (`0x0080`=Hyperlink style, `0x0200`=External/cross-DB hyperlink) |
+| 6 | `u2be` | Ascent / line height (px) |
+| 8 | `u2be` | Descent (px) |
 
-Numbers are too low to be offsets or size of articles, however the size of this resource indicates it may be a U16 for each article
+### `CpTk` (ID 128) — Compression Tokens
+- `u2be` token count
+- Fixed-size 32-byte records: 1-byte length followed by MacRoman token text (padded to 32 bytes).
 
-### Prfs/132 : db Version - 0x07F9
+### `xdef` (IDs 128+) — Page Titles
+Each resource begins with a 2-byte header followed by repeating entries:
+- `u2be` page number
+- `u1` title length + MacRoman bytes (padded by 1 byte if length is even, so each entry stays 2-byte aligned)
 
-### GInf : Guide Info
+### `PICT` — Inline Images
+Standard classic Macintosh QuickDraw PICT resources referenced by resource ID from rich-text opcode `0xF0`.
 
-`00` <- SAME
-`7B 00 00 CA 06 00 16` <- Diff
-`00 00 00 04` <- same
+### Other Resources
+- `BInf` (ID 128): Top button panel definitions (page index + button label + shortcut).
+- `GInf` (ID 128): Guide metadata (12 bytes).
+- `Prfs` (ID 132): Database version (`0x07F9`).
+- `HypX` (ID 0, in `Inside Mac - Index`): Cross-database hyperlink name table.
+- `WTxt` / `WDat` / `PNam`: Full-text search word index and page name offsets.
 
-### CpTk : Cmprs Tokens
-
-Compression Tokens are text strings which appear often enough to be stored in this resource and referenced. Strings in the data fork are in MacRoman encoding, they have a 2 byte length followed by the string which can contain zero bytes followed by the index into CpTk to reference the token to be inserted as part of the string. There are also some special codes which modify the token as it is inserted, e.g. 0xFC = Capitalise token 0xFB = Capitalise token and add a space
-
-### lmXr : Empty
-
-### PgDr : Page Directory
-
-List<U32> - Byte Offsets of Pages in the Data Fork
-Appears to match file offsets for the article starting markers
-
-### xdef
-
-A common type, based on WDEF
-
-An alphabetically sorted (possibly coincidentally) list of article link names (the names of the hyperlinks rather than the test preceding them)
-
-Possible an index?
-
-### WTxt
-
-**Not Sure what this is for**
-
-Each resource ID appears to be a list of words starting with a certain letter, e.g. 139 = a, 140 = c, etc 164 = z
-but missing that letter.
-
-Presumably the resource IDs starting at 128 begin with a numerical digit.
-
-When indexing into this, the first byte is the length of the string (string misses off the first character)
-
-### WDat
-
-Pairs of 32bit Uints. The first in the pair is the byte offset in WTxt of a string. The second in the pair is a sorted number which appears to increase to around the size of the data fork, indicating it is the location to insert the string.
-
-Resource IDs and rough sizes match the WTxT
-Corresponding byte offsets for the WTxt entries?
+---
 
 ## Data Fork
 
-Articles appear in order, offsets are indexed using PgDr (Page Directory) in the resource fork.
+### File Header
+- `0x4E474D43` (`"NGMC"`) — 4-byte file marker
+- `u2be` (`0x005D`) — 2-byte sub-marker
 
-### File Marker
+### Page Record (at each `PgDr` offset)
 
-`0x4E474D43` (NGMC)
-
-### File Sub Marker
-
-`0x005D`
-
-### Page Marker
-
-`0x4452` ("DR")
-
-### Page Header
-
-After the marker:
-- UInt16 - hyperlink_list_size
-- UInt16 - this_page_hyperlink_index (0xFFFF if unused)
-- UInt16[hyperlink_list_size] - hyperlink indices
-
-### Page Title
-
-Multiple format variants identified based on the first two bytes:
-
-#### Format 0x00 (Simple)
-- First byte is 0x00
-- Second byte is title length
-- Title text follows
-- Inside Mac databases may have additional unlinked entries after the title
-- Additional entries: len(1) + text(len) until terminator
-- Terminators:
-  - 0xFF = explicit end marker
-  - 0x00 0x00 XX pattern (chunk_count)
-  - Scan-based fallback to find chunk boundary
-
-#### Format 0x01 (Extended)
-- 0x01 0x00 marker
-- 1-byte style
-- 1-byte title1 length
-- Title1 text
-- 1-byte title2 length
-- Title2 text
-- Inside Mac databases may have additional unlinked entries after the two titles
-- Additional entries: len(1) + text(len) until terminator
-- Terminators:
-  - 0xFF = explicit end marker
-  - 0x00 0xFF = end marker
-  - 0x00 0x00 XX pattern (chunk_count)
-  - Scan-based fallback to find chunk boundary
-
-#### Format 0x02 (MacTech Multi-title)
-When second byte = 0x00:
-- 0x02 0x00 marker
-- 1-byte total_size (not used for positioning)
-- 1-byte title1 length
-- Title1 text
-- Then repeating until end marker:
-  - 0x00 XX = style marker (skip 2 bytes, continue reading titles)
-  - 0xFF 0xFF = delimiter (skip 2 bytes, continue reading titles)
-  - Otherwise: 1-byte titleN length + titleN text
-- Terminators:
-  - 0xFF 0x00 = end marker
-  - 0x00 0xFF = end marker
-  - 0x00 0x00 XX pattern (chunk_count)
-  - Scan-based fallback to find chunk boundary
-
-Example hex for 3 titles:
-```
-02 00 40                     # format=0x02, 0x00, total_size=64
-10 "May 94 Challenge"        # len=16, title1
-00 76                        # style marker
-10 "Sep 94 Challenge"        # len=16, title2
-10 "Jul 94 Challenge"        # len=16, title3
-00 FF                        # end marker
-02 AA                        # chunk_count=682 (immediately after)
-```
-
-#### Format 0x02 (Inside Mac variant)
-When second byte != 0x00:
-- 0x02 XX marker where XX = high byte of first entry's index
-- 2 indexed entries (same structure as Format 0x03-0x1F)
-- Additional unlinked entries until terminator
-- Terminators:
-  - 0xFF = explicit end marker
-  - 0x00 0xFF = end marker
-  - 0x00 0x00 XX pattern (chunk_count)
-  - Scan-based fallback to find chunk boundary
-
-#### Format 0x03-0x1F (Inside Mac Index Pages)
-These formats are used by Inside Mac databases for index/table of contents pages.
-- format_byte = number of indexed entries (3-31)
-- length_or_zero = high byte of first entry's index
-
-Structure:
-1. Indexed entries (format_byte count):
-   - First entry: index_low(1) + len(1) + text(len) - uses length_or_zero as index high byte
-   - Subsequent entries: index(2) + len(1) + text(len)
-   - Index 0xFFFF = unlinked entry (appears in index list but has no page link)
-
-2. Additional unlinked entries (no index prefix):
-   - len(1) + text(len) until terminator
-
-3. Terminators:
-   - 0xFF = explicit end marker
-   - 0x00 0xFF = end marker
-   - 0x00 0x00 XX where XX > 0 and followed by valid chunk header (chunk_count pattern)
-   - Scan-based fallback: find first valid chunk header, chunk_count is 1-2 bytes before it
-
-4. chunk_count follows terminator
-
-Example hex for format 0x05 (5 entries):
-```
-05 00 02 09 "ADBReInit"      # entry0: index=2, len=9
-00 01 05 "ADBOp"             # entry1: index=1, len=5
-00 04 09 "GetIndADB"         # entry2: index=4, len=9
-00 05 0a "GetADBInfo"        # entry3: index=5, len=10
-00 06 0a "SetADBInfo"        # entry4: index=6, len=10
-07 "<token>-ADBs"            # unlinked entry: len=7
-12 "iDev = <token>..."       # unlinked entry: len=18
-00 07                        # chunk_count=7
-```
-
-#### Format 0x01-0x1F with length_or_zero=0xFF (FFFF-Delimited Entries)
-When format_byte is 0x01-0x1F and length_or_zero=0xFF, entries are FFFF-delimited strings instead of indexed entries.
-
-Structure:
-1. 0xFF 0xFF delimiter precedes each entry
-2. Each entry: len(1) + text(len)
-3. Continues reading until:
-   - 0x00 0xFF = end marker
-   - 0x00 0x00 XX pattern (chunk_count)
-   - Scan-based fallback to find chunk boundary
-
-Example hex:
-```
-03 FF                        # format=0x03, length_or_zero=0xFF
-FF FF 0C "First Entry"       # FFFF delimiter + entry
-FF FF 0D "Second Entry"      # FFFF delimiter + entry
-00 FF                        # end marker
-05                           # chunk_count=5
-```
-
-### Chunk Count
-
-The chunk_count value indicates how many content chunks follow the title section.
-
-Reading chunk_count:
-1. Read first byte as chunk_count
-2. If chunk_count == 0xFF (255), read another UInt16 for actual count (extended mode)
-
-**Important**: The extended mode (chunk_count=255) can cause issues if the parser has not correctly found the title/chunk boundary. When the parser incorrectly positions at a chunk header byte sequence `00 00 XX YY ...`, it may interpret this as:
-- First byte 0x00 = chunk_count=0 (no chunks), or
-- The byte value 255 triggering extended mode, consuming valid chunk header bytes
-
-This is why the scan-based fallback is critical - it finds the actual chunk boundary regardless of title format complexity.
-
-### Chunk Header Structure
-
-Each content chunk begins with an 8-byte header:
+Every page uses one uniform binary structure (no format variants or heuristics needed):
 
 ```
-Offset  Size  Field
-0       2     unknown (always 0x0000 for text chunks)
-2       2     ycoord (vertical position, high bit = reference flag)
-4       2     xcoord (horizontal position, high bit may be set)
-6       2     str_len (string length in bytes)
+Page:
+  page_marker:         bytes[2]      ("DR", 0x4452)
+  hyperlink_list_size: u2be
+  hyperlink_list:      u2be[hyperlink_list_size]   # Target page indices (0xFFFF = external/cross-DB)
+  hotspot_rect_count:  u2be                        # 0 on normal pages; 1557 on Inside Mac - Index p0
+  hotspot_rects:       Rect[hotspot_rect_count]    # QuickDraw Rect: u2be top, left, bottom, right
+  see_also_count:      u1                          # Number of "See Also" popup menu items
+  see_also_entries:    repeat see_also_count:
+                         page_index: u2be          # 0xFFFF = separator "/" or external link
+                         length:     u1
+                         raw_bytes:  bytes[length] # MacRoman, may contain CpTk tokens
+  title_length:        u1
+  title_raw:           bytes[title_length]         # Page title (MacRoman, may contain CpTk tokens)
+  prototype_length:    u1
+  prototype_raw:       bytes[prototype_length]     # C/Pascal prototype snippet for Copy button (or len 0)
+  pad:                 0 or 1 byte                 # Align stream offset to even (2-byte boundary)
+  chunk_count:         u2be
+  chunks:              Chunk[chunk_count]
 ```
 
-Validation criteria for valid chunk headers:
-- unknown == 0
-- (ycoord & 0x7FFF) < 2000 (reasonable screen coordinate)
-- (xcoord & 0x7FFF) < 1000 (reasonable screen coordinate)
-- str_len < 5000 (reasonable string length)
+### Chunk Structure
 
-### Scan-Based Fallback for Title/Chunk Boundary
+```
+Chunk:
+  ycoord_raw:  s4be          # Signed 32-bit Y coordinate:
+                             #   - If < 0 (0xFFFF8000 | y): line contains inline hyperlink(s); actual y = ycoord_raw & 0x7FFF
+                             #   - If >= 0: normal line at pixel y (can exceed 65535 on very long pages)
+  xcoord:      u2be          # Horizontal start position (px)
+  str_len:     u2be          # Byte length of rich-text payload
+  raw_bytes:   bytes[str_len]
+  pad:         0 or 1 byte   # Align stream offset to even (2-byte boundary)
+```
 
-When normal title parsing fails to find the chunk boundary (e.g., complex entry sequences without clear terminators), the parser uses a scan-based fallback:
+### Inline Hyperlink Resolution
+When a chunk has `ycoord_raw < 0`, each run of text styled with a hyperlink style (`FInf[style].face & 0x0080 != 0`) consumes the next entry from `hyperlink_list` in sequential order. A new hyperlink starts when:
+- Transitioning from a non-link style into a link style, or
+- A horizontal pixel skip (`0x80`–`0xBF`) separates two adjacent link-styled spans on the same line.
+(Consecutive link styles without an intervening pixel skip, e.g., italic + regular within one link, share the same hyperlink entry.)
 
-1. Start scanning from current position
-2. For each position, read 8 bytes as a potential chunk header
-3. Validate using chunk header criteria above
-4. If valid, the chunk_count is found 1-2 bytes before this position:
-   - Try 1 byte before: if non-zero, this is chunk_count
-   - If 1 byte before is 0, try 2 bytes before as UInt16
+---
 
-This approach works because chunk headers have a distinctive byte pattern that is unlikely to occur randomly in title entry data.
+## Rich-Text Stream Opcodes (`Chunk.raw_bytes`)
 
-### String
-
-- UInt16 - Byte Length
-- MacRoman Characters
-
-Mode Switches (within string)
-- 01 XX - Tab/column alignment (skip 01 and XX, insert tab)
-- C0-CF - Style change (style index = byte - 0xC0)
-- F0 XX XX YY YY - Image (XX=image ID, YY=width)
-- F1 - Visual separator character (often rendered as Ò, usually indicates section break)
-- FB XX XX - CpTk - insert capitalised token XX, then a space character
-- FC XX XX - CpTk - insert capitalised token XX
-- FD XX XX - CpTk - insert token XX and insert space after
-- FE XX XX - CpTk - insert space and then insert token XX
-- FF - Next byte is literal (escape sequence)
-- 80-D8 - Pixel spacing (converted to space in flow layout)
-
-Note: Token IDs after FB-FE modifiers are 2 bytes big-endian.
-
-I believe that is the byte length is odd then you should read one additional padding zero byte at the end
-
+| Byte(s) | Length | Meaning |
+|---------|--------|---------|
+| `0x00` | 1 or 3 | Null padding at end of string, or raw `CpTk` token `0x00 <u2be id>` |
+| `0x09`, `0x0A` | 1 | Tab / newline |
+| `0x11`–`0x14` | 1 | Classic Mac Chicago UI glyphs (`0x11`=⌘, `0x12`=✓, `0x13`=◆, `0x14`=) |
+| `0x20`–`0x7E` | 1 | Literal ASCII character |
+| `0x7F` | 1 | Non-printing filler byte (ignored) |
+| `0x80 <u2be>` | 3 | Horizontal pixel advance (16-bit big-endian pixel offset) |
+| `0x81`–`0xBF` | 1 | Horizontal pixel advance (`byte - 0x80`, 1–63 pixels) |
+| `0xC0`–`0xEF` | 1 | Switch `FInf` text style (`style_id = byte - 0xC0`, 0–47) |
+| `0xF0 <u2be id> <u2be width>` | 5 | Inline `PICT` image resource ID and display width |
+| `0xF1 <u1 flags> <u2be width>` | 4 | Horizontal rule / section divider |
+| `0xF2` | 1 | Subscript start (e.g., `II<sub>GS</sub>`) |
+| `0xF3 <u1>` | 2 | Explicit copyable code block start (param is `0x00`) |
+| `0xF4` | 1 | Subscript end |
+| `0xF5 <u1>` | 2 | Explicit copyable code block end (param is `0x00`) |
+| `0xFB <u2be id>` | 3 | Insert `CpTk[id]` with first letter capitalized + trailing space |
+| `0xFC <u2be id>` | 3 | Insert `CpTk[id]` with first letter capitalized |
+| `0xFD <u2be id>` | 3 | Insert `CpTk[id]` + trailing space |
+| `0xFE <u2be id>` | 3 | Insert leading space + `CpTk[id]` |
+| `0xFF <u1 byte>` | 2 | Escaped literal MacRoman byte |

@@ -1,230 +1,236 @@
 from io import BytesIO
 
-# Font-specific glyph mapping: MacRoman bytes that were used as decorative
-# versions of standard ASCII letters in THINK Reference fonts.
-# These only apply when escaped with 0xFF (literal byte marker).
-#
-# We only map characters that are clearly not legitimate letters:
-# - ß (German sharp s) is never used in English text, so it's a stylized B
-# - £ (Pound sign) is never a letter, so it's a stylized L
-#
-# Accented vowels (à, é, î, ö, etc.) are NOT mapped because they could be
-# legitimate accents in names like "Benoît" or "André".
+# Classic Mac Chicago/System UI glyph bytes (0x11-0x14) that appear literally
+# in documentation text (e.g., keyboard shortcuts like ⌘O).
+MAC_UI_GLYPHS = {
+    0x11: '⌘',  # Command key
+    0x12: '✓',  # Checkmark
+    0x13: '◆',  # Diamond
+    0x14: '',  # Apple logo
+}
+
+# Font-specific glyph mapping: MacRoman bytes used as decorative versions of
+# standard ASCII letters in THINK Reference fonts (when escaped with 0xFF).
 FONT_GLYPH_MAP = {
-    0xA7: ord('B'),  # ß → B (German sharp s used as stylized B)
-    0xA3: ord('L'),  # £ → L (Pound sign used as stylized L)
+    0xA7: ord('B'),  # ß → B
+    0xA3: ord('L'),  # £ → L
 }
 
 
-def readAssetsFromPascalString(data, lastStyle, compressionTokens):
-    """Parse assets from Pascal string data.
+def readAssetsFromPascalString(data, lastStyle, compressionTokens,
+                               fontMapper=None, linkIterator=None, hasLinks=False):
+    """Parse rich-text assets from a THINK Reference Pascal string.
 
     Args:
-        data: Either raw bytes or a string. If string, will be encoded to mac_roman.
-        lastStyle: Previous style state to continue from
-        compressionTokens: List of compression token strings
+        data: Raw bytes (preferred) or a MacRoman-decoded string.
+        lastStyle: Initial style index (defaults to 0 if None).
+        compressionTokens: List of CpTk compression token strings.
+        fontMapper: Optional FontMapper used to detect hyperlink styles (face & 0x0080).
+        linkIterator: Optional iterator yielding page indices from Page.hyperlink_list.
+        hasLinks: Whether the containing chunk has the hyperlink flag (ycoord_raw < 0).
+
+    Returns:
+        List of asset dicts, each with one of:
+          - {'TEXT': str, 'STYLE': int, 'LINK': int|None, 'SUBSCRIPT': bool}
+          - {'IMAGE': int, 'WIDTH': int, 'XOFFSETCHARS': int}
+          - {'HR': True}
+          - {'CODE_START': True}
+          - {'CODE_END': True}
     """
-    # print('Reading complex string at offset 0x{:02X}'.format(fin.tell()))
-
-    hadImage = False
-
-    output = []
-
-    # Handle both raw bytes and strings
     if isinstance(data, bytes):
-        buffer = bytearray(data)
+        buffer = data
+    elif isinstance(data, bytearray):
+        buffer = bytes(data)
     else:
-        # Legacy path: string was decoded from mac_roman, re-encode
-        buffer = bytearray(data, 'mac_roman')
+        buffer = data.encode('mac_roman')
 
     byteLen = len(buffer)
-
     if byteLen == 0:
-        return ''
+        return []
 
-    f = BytesIO(buffer)
-
-    xOffsetInCharacters = 0
-
+    output = []
     bytearr = bytearray()
+    xOffsetInCharacters = 0
+    currentStyle = lastStyle if lastStyle is not None else 0
+    currentLink = None
+    inLinkStyle = False
+    inSubscript = False
+    sawPixelSkip = False
 
-    bytesRead = 0
-    currentStyle = 0
-
-    if lastStyle is not None:
-        currentStyle = lastStyle
-
-    nextByteIsLiteral = False
-    nextTokenModifier = None
-
-    while (bytesRead < byteLen):
-        b = f.read(1)
-        bytesRead += 1
-
-        if b == b'\xf0':
-            # F0 = Image marker - followed by 2-byte image ID and 2-byte width
-            # Store whatever we have so far as a string
-            if len(bytearr) > 0:
-                text = bytearr.decode('mac_roman').replace('\xa0', ' ')
-                text = text.rstrip('Ò"\\‹›')
-                if text:
-                    output.append({'TEXT': text, 'STYLE': currentStyle})
-                bytearr = bytearray()
-
-            imageId = int.from_bytes(f.read(2), 'big')
-            bytesRead += 2
-            width = int.from_bytes(f.read(2), 'big')
-            bytesRead += 2
-            output.append({'IMAGE': imageId, 'WIDTH': width,
-                          'XOFFSETCHARS': xOffsetInCharacters})
-            hadImage = True
-        elif b >= b'\xfb' and b <= b'\xfe':
-            # FB-FE = Compression token modifiers
-            # Immediately followed by 2-byte token index (no 0x00 separator)
-            # But first, peek to make sure next byte isn't a style marker (0xC0-0xCF)
-            # which would indicate this isn't actually a token modifier
-            if bytesRead < byteLen:
-                saved_pos = f.tell()
-                next_byte = int.from_bytes(f.read(1), 'big')
-                f.seek(saved_pos)  # Put it back
-
-                # If next byte is a style marker, this isn't a token modifier
-                if 0xC0 <= next_byte <= 0xCF:
-                    # Treat FB-FE as spacing (like 0x80-0xD8 range)
-                    bytearr += b' '
-                    xOffsetInCharacters += 1
-                    continue
-
-            tokenId = int.from_bytes(f.read(2), 'big')
-            bytesRead += 2
-
-            if tokenId < len(compressionTokens):
-                tokenString = compressionTokens[tokenId]
-                if b == b'\xfb':
-                    # Capitalize first letter only (preserve rest), then add space
-                    tokenString = tokenString[0].upper() + tokenString[1:] + ' ' if tokenString else ' '
-                elif b == b'\xfc':
-                    # Capitalize first letter only (preserve rest)
-                    tokenString = tokenString[0].upper() + tokenString[1:] if tokenString else ''
-                elif b == b'\xfd':
-                    tokenString = tokenString + ' '
-                elif b == b'\xfe':
-                    tokenString = ' ' + tokenString
-
-                token = bytes(tokenString, 'mac_roman')
-                bytearr += token
-            else:
-                # Unknown token - insert placeholder for reverse engineering
-                placeholder = '[TOKEN:{}]'.format(tokenId)
-                bytearr += placeholder.encode('mac_roman')
-        elif b == b'\x01':
-            # 0x01 = Tab/column alignment marker
-            # Followed by 1 byte indicating column position - skip both and insert tab
-            if bytesRead < byteLen:
-                f.read(1)  # Skip the column position byte
-                bytesRead += 1
-                bytearr += b'\t'  # Insert tab character
-        elif b == b'\x1c':
-            # 0x1C = Box/frame drawing command marker
-            # This is followed by frame drawing parameters (f1 86 00 5c pattern)
-            # that we can't render, so skip remaining bytes in this chunk.
-            # Also reset style to 0 (plain) since box drawing marks end of header.
-            if len(bytearr) > 0:
-                text = bytearr.decode('mac_roman').replace('\xa0', ' ')
-                text = text.rstrip('Ò"\\‹›')
-                if text:
-                    output.append({'TEXT': text, 'STYLE': currentStyle})
-                bytearr = bytearray()
-            # Append empty text with style 0 to reset lastStyle for next chunk
-            output.append({'TEXT': '', 'STYLE': 0})
-            break
-        elif b == b'\xf1':
-            # 0xF1 = Drawing/separator command (horizontal rule, section divider)
-            # Followed by 3 parameter bytes (e.g., 86 00 76)
-            # Skip this command and its parameters
-            if bytesRead + 3 <= byteLen:
-                f.read(3)
-                bytesRead += 3
-        elif b == b'\x00':
-            # 0x00 could be: (1) token marker with 2-byte ID, or (2) null padding
-            # If we land on a null don't assume there is more to read
-            if bytesRead == byteLen:
-                break
-
-            # Peek at next 2 bytes to check if it's a valid token ID
-            if bytesRead + 2 <= byteLen:
-                saved_pos = f.tell()
-                tokenId = int.from_bytes(f.read(2), 'big')
-
-                if tokenId < len(compressionTokens):
-                    # Valid token - expand it
-                    bytesRead += 2
-                    tokenString = compressionTokens[tokenId]
-                    token = bytes(tokenString, 'mac_roman')
-                    bytearr += token
-                else:
-                    # Not a valid token - treat 0x00 as null padding and continue
-                    f.seek(saved_pos)
-            # else: not enough bytes, ignore
-        elif b >= b'\xc0' and b <= b'\xcf':
-            # Style change: 0xC0 = style 0 (plain), 0xC1 = style 1 (bold), etc.
-            if len(bytearr) > 0:
-                text = bytearr.decode('mac_roman').replace('\xa0', ' ')
-                text = text.rstrip('Ò"\\‹›')
-                if text:
-                    output.append({'TEXT': text, 'STYLE': currentStyle})
+    def flush_text():
+        nonlocal bytearr
+        if bytearr:
+            text = bytearr.decode('mac_roman', errors='replace').replace('\xa0', ' ')
+            if text:
+                asset = {'TEXT': text, 'STYLE': currentStyle}
+                if currentLink is not None:
+                    asset['LINK'] = currentLink
+                if inSubscript:
+                    asset['SUBSCRIPT'] = True
+                output.append(asset)
             bytearr = bytearray()
-            currentStyle = int.from_bytes(b, 'big') - 192  # 0xC0 = 192
-        elif b == b'\xff':
-            nextByteIsLiteral = True
-        elif b >= b'\x80' and b <= b'\xd8' and not nextByteIsLiteral:
-            # Pixel offset for spacing - in flow layout, just use a single space
-            bytearr += b' '
-            xOffsetInCharacters += 1
-            # 0x80 is often followed by 0x00 or 0x01 as a 2-byte spacing sequence
-            # If followed by 0x00/0x01 and then a byte < 0x80, consume that too (3-byte sequence)
-            if b == b'\x80' and bytesRead < byteLen:
-                peek = f.read(1)
-                bytesRead += 1
-                if peek in (b'\x00', b'\x01'):
-                    # Check if there's a third byte that's part of the spacing
-                    if bytesRead < byteLen:
-                        peek2 = f.read(1)
-                        bytesRead += 1
-                        peek2_val = int.from_bytes(peek2, 'big')
-                        # If third byte is < 0x80 and not a special control code, it's part of spacing
-                        if peek2_val < 0x80 and peek2_val not in (0x00, 0x01, 0x09, 0x0A):
-                            pass  # Consume it as part of spacing
-                        else:
-                            # Put it back - it's the start of the next element
-                            f.seek(f.tell() - 1)
-                            bytesRead -= 1
+
+    i = 0
+    while i < byteLen:
+        b = buffer[i]
+        i += 1
+
+        if b == 0xF0:
+            # 0xF0 <u16be img_id> <u16be width>: Inline PICT image
+            flush_text()
+            if i + 4 <= byteLen:
+                imageId = (buffer[i] << 8) | buffer[i + 1]
+                width = (buffer[i + 2] << 8) | buffer[i + 3]
+                i += 4
+                # Valid Mac PICT resource IDs are positive (< 0x8000)
+                if imageId < 0x8000:
+                    output.append({
+                        'IMAGE': imageId,
+                        'WIDTH': width,
+                        'XOFFSETCHARS': xOffsetInCharacters,
+                    })
+            else:
+                i = byteLen
+
+        elif b == 0xF1:
+            # 0xF1 <u8 flags> <u16be width>: Horizontal rule / divider
+            flush_text()
+            i = min(byteLen, i + 3)
+            output.append({'HR': True})
+
+        elif b == 0xF2:
+            # 0xF2: Subscript start (e.g. Apple II<sub>GS</sub>)
+            flush_text()
+            inSubscript = True
+
+        elif b == 0xF4:
+            # 0xF4: Subscript end
+            flush_text()
+            inSubscript = False
+
+        elif b == 0xF3:
+            # 0xF3 <u8>: Start explicit code example block
+            flush_text()
+            if i < byteLen:
+                i += 1
+            output.append({'CODE_START': True})
+
+        elif b == 0xF5:
+            # 0xF5 <u8>: End explicit code example block
+            flush_text()
+            if i < byteLen:
+                i += 1
+            output.append({'CODE_END': True})
+
+        elif 0xFB <= b <= 0xFE:
+            # 0xFB-0xFE <u16be token_id>: Compression token with modifier
+            if i + 2 <= byteLen:
+                tokenId = (buffer[i] << 8) | buffer[i + 1]
+                i += 2
+                if compressionTokens and tokenId < len(compressionTokens):
+                    tokenString = compressionTokens[tokenId]
+                    if b == 0xFB:
+                        tokenString = (tokenString[0].upper() + tokenString[1:] + ' ') if tokenString else ' '
+                    elif b == 0xFC:
+                        tokenString = (tokenString[0].upper() + tokenString[1:]) if tokenString else ''
+                    elif b == 0xFD:
+                        tokenString = tokenString + ' '
+                    elif b == 0xFE:
+                        tokenString = ' ' + tokenString
+                    tokenBytes = tokenString.encode('mac_roman', errors='replace')
+                    bytearr += tokenBytes
+                    xOffsetInCharacters += len(tokenBytes)
                 else:
-                    # Not 0x00 or 0x01 - put the byte back
-                    f.seek(f.tell() - 1)
-                    bytesRead -= 1
-        else:
-            # Filter out control characters (0x00-0x1F) except for printable ones
-            byteVal = int.from_bytes(b, 'big')
-            if byteVal >= 0x20 or byteVal == 0x09 or byteVal == 0x0A:  # printable, tab, or newline
-                # Apply font glyph mapping for literal bytes (after 0xFF escape)
-                if nextByteIsLiteral and byteVal in FONT_GLYPH_MAP:
-                    bytearr += bytes([FONT_GLYPH_MAP[byteVal]])
+                    placeholder = f'[TOKEN:{tokenId}]'.encode('mac_roman')
+                    bytearr += placeholder
+                    xOffsetInCharacters += len(placeholder)
+            else:
+                i = byteLen
+
+        elif b == 0xFF:
+            # 0xFF <u8>: Escaped literal MacRoman byte
+            if i < byteLen:
+                lit = buffer[i]
+                i += 1
+                if lit in FONT_GLYPH_MAP:
+                    bytearr.append(FONT_GLYPH_MAP[lit])
                 else:
-                    bytearr += b
+                    bytearr.append(lit)
                 xOffsetInCharacters += 1
-            nextByteIsLiteral = False
 
-    if len(bytearr) > 0:
-        # Replace nbsp (0xA0) with regular space for cleaner flow layout
-        text = bytearr.decode('mac_roman').replace('\xa0', ' ')
-        # Strip trailing separator characters (Ò, ", \, ‹, ›, etc.) that mark section headers
-        text = text.rstrip('Ò"\\‹›')
-        if text:  # Only add if there's content left after stripping
-            output.append({'TEXT': text, 'STYLE': currentStyle})
+        elif 0xC0 <= b <= 0xEF:
+            # 0xC0-0xEF: Switch to FInf style (0..47)
+            flush_text()
+            newStyle = b - 0xC0
+            isLink = bool(hasLinks and fontMapper is not None and fontMapper.isLinkStyle(newStyle))
+            if isLink:
+                # Start a new hyperlink when entering link style from non-link style,
+                # or when a pixel skip separated two adjacent links on the same line.
+                if (not inLinkStyle) or sawPixelSkip:
+                    currentLink = next(linkIterator, None) if linkIterator is not None else None
+                inLinkStyle = True
+            else:
+                inLinkStyle = False
+                currentLink = None
+            sawPixelSkip = False
+            currentStyle = newStyle
 
-    if hadImage:
-        with open("images.txt", "a") as file:
-            file.write('Image found in {}\n'.format(buffer.hex()))
-        # print('{} : {}'.format(bytearr, bytearr.decode('mac_roman')))
+        elif b == 0x80:
+            # 0x80 <u16be pixels>: 2-byte horizontal pixel skip / column positioning
+            if i + 2 <= byteLen:
+                pixels = (buffer[i] << 8) | buffer[i + 1]
+                i += 2
+            else:
+                pixels = 0
+                i = byteLen
+            # Pixel skips are cursor moves (Move(dx, 0)), never underlined or linked
+            flush_text()
+            if inLinkStyle:
+                currentLink = None
+                inLinkStyle = False
+            sawPixelSkip = True
+            output.append({'TEXT': '\t' if pixels >= 24 else ' ', 'STYLE': 0})
+            xOffsetInCharacters += 1
+
+        elif 0x81 <= b <= 0xBF:
+            # 0x81-0xBF: 1-byte horizontal pixel skip (1..63 pixels)
+            pixels = b - 0x80
+            flush_text()
+            if inLinkStyle:
+                currentLink = None
+                inLinkStyle = False
+            sawPixelSkip = True
+            output.append({'TEXT': '\t' if pixels >= 24 else ' ', 'STYLE': 0})
+            xOffsetInCharacters += 1
+
+        elif b == 0x00:
+            # 0x00: Either raw compression token (rare) or null padding
+            if i == byteLen:
+                break
+            if i + 2 <= byteLen and compressionTokens:
+                tokenId = (buffer[i] << 8) | buffer[i + 1]
+                if tokenId < len(compressionTokens):
+                    i += 2
+                    tokenBytes = compressionTokens[tokenId].encode('mac_roman', errors='replace')
+                    bytearr += tokenBytes
+                    xOffsetInCharacters += len(tokenBytes)
+
+        elif b in MAC_UI_GLYPHS:
+            # Classic Mac UI symbols (⌘, ✓, ◆, )
+            flush_text()
+            asset = {'TEXT': MAC_UI_GLYPHS[b], 'STYLE': currentStyle}
+            if currentLink is not None:
+                asset['LINK'] = currentLink
+            output.append(asset)
+            xOffsetInCharacters += 1
+
+        elif b == 0x7F:
+            # Non-printing filler byte (e.g., trailing 0x7F in index entries)
+            pass
+
+        elif b >= 0x20 or b in (0x09, 0x0A):
+            bytearr.append(b)
+            xOffsetInCharacters += 1
+
+    flush_text()
     return output

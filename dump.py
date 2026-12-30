@@ -626,6 +626,8 @@ def build_backlinks(b):
             # Get hyperlinks from this page
             if hasattr(p, 'hyperlink_list'):
                 for target_idx in p.hyperlink_list:
+                    if target_idx == 0xFFFF:
+                        continue
                     if target_idx not in backlinks:
                         backlinks[target_idx] = []
                     # Avoid duplicates
@@ -638,8 +640,8 @@ def build_backlinks(b):
     return backlinks
 
 
-def export_database(b, db_name, output, debug=False, crossref=None, backlinks=None, cross_backlinks=None, output_format='html'):
-    """Export a single database to the output directory. Returns (db_name, page_count)."""
+def export_database(b, db_name, output, debug=False, crossref=None, backlinks=None, cross_backlinks=None, output_format='html', page_indices=None):
+    """Export a single database (or specific page indices) to the output directory. Returns (db_name, page_count)."""
     safe_db_name = sanitize_filename(db_name)
     db_output_dir = os.path.join(output, safe_db_name)
     ext = '.md' if output_format == 'md' else '.html'
@@ -651,24 +653,30 @@ def export_database(b, db_name, output, debug=False, crossref=None, backlinks=No
         print(f"  Error creating directory {db_output_dir}: {e}", file=sys.stderr)
         return (safe_db_name, 0)
 
-    print(f"Exporting: {db_name} ({len(b.pages)} pages) [{output_format}]")
+    if page_indices is not None:
+        pages_to_export = list(page_indices)
+        print(f"Exporting: {db_name} (page(s) {pages_to_export}) [{output_format}]")
+    else:
+        pages_to_export = list(range(len(b.pageOffsets)))
+        print(f"Exporting: {db_name} ({len(b.pageOffsets)} pages) [{output_format}]")
     if debug:
         print(f"  Data fork size: {len(b.data)} bytes")
         print(f"  Page count: {len(b.pages)}, Offset entries: {len(b.pageOffsets)}")
 
-    # Export index
-    try:
-        if output_format == 'md':
-            index_content = b.renderIndexMarkdown("")
-        else:
-            index_content = b.renderIndex("", static=True)
-        with open(os.path.join(db_output_dir, f'index{ext}'), 'w', encoding='utf-8') as f:
-            f.write(index_content)
-    except Exception as e:
-        print(f"  Error exporting index: {e}", file=sys.stderr)
+    # Export index (only when exporting the whole database)
+    if page_indices is None:
+        try:
+            if output_format == 'md':
+                index_content = b.renderIndexMarkdown("")
+            else:
+                index_content = b.renderIndex("", static=True)
+            with open(os.path.join(db_output_dir, f'index{ext}'), 'w', encoding='utf-8') as f:
+                f.write(index_content)
+        except Exception as e:
+            print(f"  Error exporting index: {e}", file=sys.stderr)
 
     # Export each page
-    for page_index in range(len(b.pages)):
+    for page_index in pages_to_export:
         try:
             # Get intra-database backlinks for this page
             page_backlinks = backlinks.get(page_index, []) if backlinks else []
@@ -745,11 +753,16 @@ def export_database(b, db_name, output, debug=False, crossref=None, backlinks=No
               default='html', help='Output format (html or md)')
 @click.option('--list', '-l', 'list_only', is_flag=True, help='List all databases without exporting')
 @click.option('--database', '-d', 'db_path', help='Path to specific database to export')
+@click.option('--page', '-p', 'page_indices', type=int, multiple=True, help='Specific page index(es) to export (requires -d)')
 @click.option('--debug', is_flag=True, help='Show debug info for page offsets')
 @click.option('--no-crossref', is_flag=True, help='Disable cross-database linking')
 @click.option('--workers', '-w', default=8, help='Number of parallel workers for database export')
-def dump(iso, output, output_format, list_only, db_path, debug, no_crossref, workers):
+def dump(iso, output, output_format, list_only, db_path, page_indices, debug, no_crossref, workers):
     """Dump THINK Reference databases from an ISO to static HTML or Markdown files."""
+    if page_indices and not db_path:
+        print("Error: --page/-p requires --database/-d", file=sys.stderr)
+        sys.exit(1)
+
     with open(iso, 'rb') as f:
         flat = f.read()
         volume = Volume()
@@ -762,38 +775,47 @@ def dump(iso, output, output_format, list_only, db_path, debug, no_crossref, wor
             print(f"  {file_path} ({len(b.pages)} pages)")
         return
 
-    # Build cross-reference index
+    # Build or load cross-reference index
     crossref = None
     cross_backlinks = None
+    cached_crossref_path = os.path.join(output, 'crossref.json')
     if not no_crossref:
-        print("Building cross-database reference index...")
-        crossref = CrossRefIndex()
-        crossref.build_from_volume(volume)
-        print(f"  Indexed {len(crossref.get_all_names())} cross-reference entries")
+        if page_indices and os.path.exists(cached_crossref_path):
+            # Fast path for single-page updates: load cached crossref.json
+            with open(cached_crossref_path, 'r', encoding='utf-8') as f:
+                items = json.load(f)
+            crossref = CrossRefIndex.from_dict({
+                it['name']: [(it['db'], it['page'])] for it in items
+            })
+        else:
+            print("Building cross-database reference index...")
+            crossref = CrossRefIndex()
+            crossref.build_from_volume(volume)
+            print(f"  Indexed {len(crossref.get_all_names())} cross-reference entries")
 
-        # Build cross-database backlinks
-        print("Building cross-database backlinks...")
-        cross_backlinks = crossref.build_cross_backlinks()
+            # Build cross-database backlinks
+            print("Building cross-database backlinks...")
+            cross_backlinks = crossref.build_cross_backlinks()
 
-        # Build JSON for search functionality and write to file
-        crossref_list = []
-        for name in sorted(crossref.get_all_names()):
-            locations = crossref.lookup(name)
-            if locations:
-                db_name, page_idx = locations[0]
-                crossref_list.append({
-                    "name": name,
-                    "db": sanitize_filename(db_name),
-                    "page": page_idx
-                })
-        os.makedirs(output, exist_ok=True)
-        with open(os.path.join(output, 'crossref.json'), 'w', encoding='utf-8') as f:
-            json.dump(crossref_list, f, ensure_ascii=False)
+            # Build JSON for search functionality and write to file
+            crossref_list = []
+            for name in sorted(crossref.get_all_names()):
+                locations = crossref.lookup(name)
+                if locations:
+                    db_name, page_idx = locations[0]
+                    crossref_list.append({
+                        "name": name,
+                        "db": sanitize_filename(db_name),
+                        "page": page_idx
+                    })
+            os.makedirs(output, exist_ok=True)
+            with open(cached_crossref_path, 'w', encoding='utf-8') as f:
+                json.dump(crossref_list, f, ensure_ascii=False)
 
     exported_databases = []
 
     if db_path:
-        # Export specific database
+        # Export specific database (or specific page(s) within it)
         # Use ':' as separator for paths with '/' in names, e.g.:
         #   "MacTech Archives:Inside Mac - DAM/Ed/PPC/Slot"
         try:
@@ -810,8 +832,10 @@ def dump(iso, output, output_format, list_only, db_path, debug, no_crossref, wor
         backlinks = build_backlinks(b)
         db_info = export_database(b, db_name, output, debug=debug, crossref=crossref,
                                   backlinks=backlinks, cross_backlinks=cross_backlinks,
-                                  output_format=output_format)
-        exported_databases.append(db_info)
+                                  output_format=output_format,
+                                  page_indices=page_indices if page_indices else None)
+        if not page_indices:
+            exported_databases.append(db_info)
     else:
         # Export all databases in parallel
         os.makedirs(output, exist_ok=True)

@@ -143,38 +143,28 @@ class Markdown:
         url = self.crossref.get_link_url(lookup_text, self.current_db, True, ext='.md')
         return url
 
-    def addAsset(self, x, y, asset):
-        """Add an asset (text or image) to the current chunk."""
+    def addAsset(self, x, y, asset, pathPrefix=''):
+        """Add an asset (text, image, or HR) to the current chunk."""
+        if asset.get('HR'):
+            if self.current_line.strip():
+                self._flush_line()
+            return
+
         if 'TEXT' in asset:
             text = asset['TEXT']
             if not text:
                 return
 
-            # Check if this breaks the separator pattern
-            if not self._isSeparatorText(text):
-                self.chunk_is_separator = False
+            self.chunk_is_separator = False
 
             if self.in_code_block:
                 # In code blocks, preserve text as-is
                 self.current_line += text
             else:
-                # Check for separator-delimited text (column layout)
-                if self.crossref and ('⁄' in text or 'Ó' in text):
-                    import re
-                    parts = re.split(r'([⁄Ó])', text)
-                    for part in parts:
-                        if part in ('⁄', 'Ó'):
-                            self.current_line += ' | '
-                        elif part.strip():
-                            crossref_url = self._get_crossref_url(part.strip())
-                            if crossref_url:
-                                self.current_line += f"[{part}]({crossref_url})"
-                            else:
-                                self.current_line += part
-                        else:
-                            self.current_line += part
+                link_page = asset.get('LINK')
+                if link_page is not None and link_page != 0xFFFF:
+                    self.current_line += f"[{text}]({link_page}.md)"
                 else:
-                    # Normal text - try crossref lookup
                     crossref_url = self._get_crossref_url(text)
                     if crossref_url:
                         self.current_line += f"[{text}]({crossref_url})"

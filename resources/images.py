@@ -12,10 +12,21 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import pict1
 import pict2png
 
+import io
+import rsrcfork
+
 class ImageProvider:
 
     def __init__(self, resourceBytes):
         self.resourceBytes = resourceBytes
+        self._pict_resources = None
+        if resourceBytes:
+            try:
+                rf = rsrcfork.ResourceFile(io.BytesIO(resourceBytes))
+                if b'PICT' in rf:
+                    self._pict_resources = rf[b'PICT']
+            except Exception:
+                self._pict_resources = None
 
     def _extract_text_from_pict(self, data):
         """Extract text content from vector PICTs that can't be converted to images.
@@ -59,7 +70,11 @@ class ImageProvider:
         return None
 
     def getImageData(self, index):
-        data = rez.getFromByteArray(self.resourceBytes, 'PICT', index)
+        if self._pict_resources is not None:
+            res = self._pict_resources.get(index)
+            data = res.data if res is not None else None
+        else:
+            data = rez.getFromByteArray(self.resourceBytes, 'PICT', index)
         if data is None:
             return None
 

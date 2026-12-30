@@ -1,30 +1,19 @@
 # Parsing Errors
 
-## Inside Mac - Basic Toolbox
+## Status: Resolved (100% Parse Rate)
 
-**ISO Path:** `MacTech Archives/Inside Mac - Basic Toolbox`
+All 5,646 pages across all 37 databases on `MacTech_CD_v1-17.toast` now parse cleanly with:
+- **0 parse exceptions**
+- **0 leftover/unconsumed bytes**
+- **0 `[TOKEN:...]` expansion misses**
+- **5,646 / 5,646 exact inline hyperlink matches**
 
-4 pages fail to parse out of 1551 total (99.7% success rate).
+### Previously Failing Pages (Now Fixed)
 
-| Page | Title | Offset | Size |
-|------|-------|--------|------|
-| 206 | Modal Dialog Hints | 518534-527446 | 8,912 bytes |
-| 471 | PBGetCatInfoSync | 1226812-1238212 | 11,400 bytes |
-| 794 | Custom Menus | 1981324-1992650 | 11,326 bytes |
-| 1302 | About the Serial Drivers | 2881920-2893458 | 11,538 bytes |
+All 4 previously failing pages in `Inside Mac - Basic Toolbox` (pages 206, 471, 794, 1302), as well as `Inside Mac - Index` page 0 (`Traps A-Z`, 95,892 bytes) and the 1,490 pages with `chunk_count >= 256` that were previously truncated, were caused by:
+1. Misinterpreting the page header's `see_also_count` + `see_also_entries` + `title` + `prototype` + 2-byte alignment pad as multiple "format variants" with a 1-byte `chunk_count` scan fallback.
+2. Misreading `hyperlink_list[0]` as `this_page_hyperink_index` and missing the `hotspot_rect_count` + `Rect[]` table after `hyperlink_list`.
+3. Treating `0x80 <u2be>` pixel skips as 1- or 2-byte sequences when the low byte was `>= 0x80` (corrupting subsequent bytes into bogus `[TOKEN:...]` or style opcodes).
+4. Only handling styles `0xC0`–`0xCF` (16 styles) instead of `0xC0`–`0xEF` (48 styles).
 
-### Root Cause
-
-All failing pages are relatively large (8-11KB) and use Inside Mac index formats (0x03-0x1F). The chunk_count detection heuristic fails because the byte patterns after the index entries don't match expected chunk header signatures.
-
-The heuristic checks for `00 XX` where XX is small (<200) followed by bytes that look like a valid chunk header (y < 50000, x < 1000). In these pages, the bytes don't align correctly for this check to succeed.
-
-### Debug Commands
-
-```bash
-# Debug a specific failing page
-python debug_page.py ~/Downloads/MacTech_CD_v1-17.toast "MacTech Archives/Inside Mac - Basic Toolbox" 206
-
-# Export with debug info
-python dump.py ~/Downloads/MacTech_CD_v1-17.toast -d "MacTech Archives/Inside Mac - Basic Toolbox" --debug
-```
+See [format.md](format.md) for the verified binary format specification.

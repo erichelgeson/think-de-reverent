@@ -48,11 +48,8 @@ def analyze_page(page_data, page_index):
 
     hyperlink_list_size = int.from_bytes(page_data[offset:offset+2], 'big')
     offset += 2
-    this_page_index = int.from_bytes(page_data[offset:offset+2], 'big')
-    offset += 2
 
     print(f"Hyperlink list size: {hyperlink_list_size}")
-    print(f"This page hyperlink index: {this_page_index} (0x{this_page_index:04x})")
 
     hyperlinks = []
     for i in range(hyperlink_list_size):
@@ -62,13 +59,15 @@ def analyze_page(page_data, page_index):
     if hyperlinks:
         print(f"Hyperlinks: {hyperlinks[:10]}{'...' if len(hyperlinks) > 10 else ''}")
 
+    hotspot_rect_count = int.from_bytes(page_data[offset:offset+2], 'big')
+    offset += 2
+    print(f"Hotspot rect count: {hotspot_rect_count}")
+    offset += hotspot_rect_count * 8
+
     print(f"\nTitle section starts at offset: 0x{offset:04x} ({offset})")
 
-    format_byte = page_data[offset]
-    second_byte = page_data[offset+1] if offset+1 < len(page_data) else 0
-
-    print(f"Format byte: 0x{format_byte:02x}")
-    print(f"Second byte: 0x{second_byte:02x}")
+    see_also_count = page_data[offset]
+    print(f"See-also count: {see_also_count} (0x{see_also_count:02x})")
 
     print(f"\nHex dump from title start (offset 0x{offset:04x}):")
     hexdump(page_data[offset:], offset, 128)
